@@ -1,8 +1,10 @@
 use chrono::NaiveDate;
+use rusqlite::backup::Backup;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 
@@ -86,6 +88,27 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_meal_items_date ON meal_items(date);
         CREATE INDEX IF NOT EXISTS idx_workouts_date ON workouts(date);
         CREATE INDEX IF NOT EXISTS idx_workout_exercises_workout ON workout_exercises(workout_id);
+
+        CREATE TABLE IF NOT EXISTS workout_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS workout_template_exercises (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            template_id INTEGER NOT NULL REFERENCES workout_templates(id) ON DELETE CASCADE,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            name TEXT NOT NULL,
+            sets INTEGER,
+            reps INTEGER,
+            weight_kg REAL,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_workout_template_exercises_tpl ON workout_template_exercises(template_id);
         "#,
     )?;
     conn.execute(
@@ -980,13 +1003,592 @@ fn search_global(state: State<'_, DbState>, query: String) -> Result<Vec<SearchH
         out.push(row.map_err(|e| e.to_string())?);
     }
 
+    let mut tpl = conn
+        .prepare(
+            r#"
+            SELECT id, name FROM workout_templates
+            WHERE name LIKE ?1 OR notes LIKE ?1
+            ORDER BY name COLLATE NOCASE
+            LIMIT 15
+            "#,
+        )
+        .map_err(|e| e.to_string())?;
+    let tplrows = tpl
+        .query_map(params![pat], |r| {
+            let id: i64 = r.get(0)?;
+            let name: String = r.get(1)?;
+            Ok(SearchHitDto {
+                kind: "template".to_string(),
+                id: id.to_string(),
+                date: None,
+                label: name,
+                detail: "Workout template".to_string(),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    for row in tplrows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+
     Ok(out)
+}
+
+// --- Workout templates ---
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutTemplateExerciseDto {
+    id: i64,
+    sort_order: i64,
+    name: String,
+    sets: Option<i64>,
+    reps: Option<i64>,
+    weight_kg: Option<f64>,
+    notes: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutTemplateDto {
+    id: i64,
+    name: String,
+    notes: String,
+    sort_order: i64,
+    created_at: String,
+    exercises: Vec<WorkoutTemplateExerciseDto>,
+}
+
+fn load_template_exercises(conn: &Connection, template_id: i64) -> Result<Vec<WorkoutTemplateExerciseDto>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, sort_order, name, sets, reps, weight_kg, notes FROM workout_template_exercises WHERE template_id = ?1 ORDER BY sort_order ASC, id ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![template_id], |r| {
+            Ok(WorkoutTemplateExerciseDto {
+                id: r.get(0)?,
+                sort_order: r.get(1)?,
+                name: r.get(2)?,
+                sets: r.get(3)?,
+                reps: r.get(4)?,
+                weight_kg: r.get(5)?,
+                notes: r.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+fn template_to_dto(conn: &Connection, id: i64) -> Result<WorkoutTemplateDto, String> {
+    let row = conn
+        .query_row(
+            "SELECT id, name, notes, sort_order, created_at FROM workout_templates WHERE id = ?1",
+            params![id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    let exercises = load_template_exercises(conn, row.0)?;
+    Ok(WorkoutTemplateDto {
+        id: row.0,
+        name: row.1,
+        notes: row.2,
+        sort_order: row.3,
+        created_at: row.4,
+        exercises,
+    })
+}
+
+#[tauri::command]
+fn workout_templates_list(state: State<'_, DbState>) -> Result<Vec<WorkoutTemplateDto>, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT id FROM workout_templates ORDER BY sort_order ASC, id ASC")
+        .map_err(|e| e.to_string())?;
+    let ids = stmt
+        .query_map([], |r| r.get::<_, i64>(0))
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for id in ids {
+        let id = id.map_err(|e| e.to_string())?;
+        out.push(template_to_dto(&conn, id)?);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn workout_template_create(state: State<'_, DbState>, name: String) -> Result<WorkoutTemplateDto, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Template name cannot be empty".to_string());
+    }
+    let created = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string();
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let max_order: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM workout_templates",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO workout_templates (name, notes, sort_order, created_at) VALUES (?1, '', ?2, ?3)",
+        params![name, max_order, created],
+    )
+    .map_err(|e| e.to_string())?;
+    let id = conn.last_insert_rowid();
+    template_to_dto(&conn, id)
+}
+
+#[tauri::command]
+fn workout_template_delete(state: State<'_, DbState>, template_id: i64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM workout_templates WHERE id = ?1", params![template_id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn workout_template_update(
+    state: State<'_, DbState>,
+    template_id: i64,
+    name: String,
+    notes: String,
+    exercises: Vec<ExerciseIn>,
+) -> Result<WorkoutTemplateDto, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("Template name cannot be empty".to_string());
+    }
+    let notes = notes.trim().to_string();
+    {
+        let mut conn = state.0.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE workout_templates SET name = ?1, notes = ?2 WHERE id = ?3",
+            params![name, notes, template_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM workout_template_exercises WHERE template_id = ?1",
+            params![template_id],
+        )
+        .map_err(|e| e.to_string())?;
+        for (i, ex) in exercises.iter().enumerate() {
+            let ename = ex.name.trim();
+            if ename.is_empty() {
+                continue;
+            }
+            tx.execute(
+                r#"INSERT INTO workout_template_exercises (template_id, sort_order, name, sets, reps, weight_kg, notes)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+                params![
+                    template_id,
+                    i as i64,
+                    ename,
+                    ex.sets,
+                    ex.reps,
+                    ex.weight_kg,
+                    ex.notes.trim(),
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    template_to_dto(&conn, template_id)
+}
+
+#[tauri::command]
+fn workout_apply_template(
+    state: State<'_, DbState>,
+    date: String,
+    template_id: i64,
+) -> Result<WorkoutDto, String> {
+    validate_date(&date)?;
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let tpl = template_to_dto(&conn, template_id)?;
+    drop(conn);
+    let title = tpl.name.clone();
+    let notes = tpl.notes.clone();
+    let exercises: Vec<ExerciseIn> = tpl
+        .exercises
+        .iter()
+        .map(|e| ExerciseIn {
+            name: e.name.clone(),
+            sets: e.sets,
+            reps: e.reps,
+            weight_kg: e.weight_kg,
+            notes: e.notes.clone(),
+        })
+        .collect();
+    let created = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string();
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO workouts (date, title, duration_min, notes, created_at) VALUES (?1, ?2, NULL, ?3, ?4)",
+        params![date, title, notes, created],
+    )
+    .map_err(|e| e.to_string())?;
+    let workout_id = conn.last_insert_rowid();
+    drop(conn);
+    for (i, ex) in exercises.iter().enumerate() {
+        let ename = ex.name.trim();
+        if ename.is_empty() {
+            continue;
+        }
+        let conn = state.0.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            r#"INSERT INTO workout_exercises (workout_id, sort_order, name, sets, reps, weight_kg, notes)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+            params![
+                workout_id,
+                i as i64,
+                ename,
+                ex.sets,
+                ex.reps,
+                ex.weight_kg,
+                ex.notes.trim(),
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    workout_to_dto(&conn, workout_id)
+}
+
+// --- Backup / export ---
+
+#[derive(Serialize)]
+struct ExportPayload {
+    version: u32,
+    exported_at: String,
+    journal_entries: Vec<(String, String, String)>,
+    habits: Vec<(i64, String, i64, String)>,
+    habit_completions: Vec<(i64, String, i64)>,
+    foods: Vec<(i64, String, f64, f64, f64, f64, String)>,
+    meal_items: Vec<(i64, String, String, i64, f64, String)>,
+    workouts: Vec<(i64, String, String, Option<i64>, String, String)>,
+    workout_exercises: Vec<(i64, i64, i64, String, Option<i64>, Option<i64>, Option<f64>, String)>,
+    app_settings: Vec<(String, String)>,
+    workout_templates: Vec<(i64, String, String, i64, String)>,
+    workout_template_exercises: Vec<(i64, i64, i64, String, Option<i64>, Option<i64>, Option<f64>, String)>,
+}
+
+#[tauri::command]
+fn export_json(state: State<'_, DbState>) -> Result<String, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let journal_entries: Vec<(String, String, String)> = conn
+        .prepare("SELECT date, body, updated_at FROM journal_entries")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let habits: Vec<(i64, String, i64, String)> = conn
+        .prepare("SELECT id, title, sort_order, created_at FROM habits")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let habit_completions: Vec<(i64, String, i64)> = conn
+        .prepare("SELECT habit_id, date, completed FROM habit_completions")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let foods: Vec<(i64, String, f64, f64, f64, f64, String)> = conn
+        .prepare("SELECT id, name, calories, protein_g, carbs_g, fat_g, created_at FROM foods")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let meal_items: Vec<(i64, String, String, i64, f64, String)> = conn
+        .prepare("SELECT id, date, meal_label, food_id, servings, note FROM meal_items")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let workouts: Vec<(i64, String, String, Option<i64>, String, String)> = conn
+        .prepare("SELECT id, date, title, duration_min, notes, created_at FROM workouts")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let workout_exercises: Vec<(i64, i64, i64, String, Option<i64>, Option<i64>, Option<f64>, String)> = conn
+        .prepare(
+            "SELECT id, workout_id, sort_order, name, sets, reps, weight_kg, notes FROM workout_exercises",
+        )
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let app_settings: Vec<(String, String)> = conn
+        .prepare("SELECT key, value FROM app_settings")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let workout_templates: Vec<(i64, String, String, i64, String)> = conn
+        .prepare("SELECT id, name, notes, sort_order, created_at FROM workout_templates")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let workout_template_exercises: Vec<(i64, i64, i64, String, Option<i64>, Option<i64>, Option<f64>, String)> =
+        conn.prepare(
+            "SELECT id, template_id, sort_order, name, sets, reps, weight_kg, notes FROM workout_template_exercises",
+        )
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+
+    let payload = ExportPayload {
+        version: 1,
+        exported_at: chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string(),
+        journal_entries,
+        habits,
+        habit_completions,
+        foods,
+        meal_items,
+        workouts,
+        workout_exercises,
+        app_settings,
+        workout_templates,
+        workout_template_exercises,
+    };
+    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+struct ImportPayload {
+    version: u32,
+    #[allow(dead_code)]
+    exported_at: Option<String>,
+    journal_entries: Vec<(String, String, String)>,
+    habits: Vec<(i64, String, i64, String)>,
+    habit_completions: Vec<(i64, String, i64)>,
+    foods: Vec<(i64, String, f64, f64, f64, f64, String)>,
+    meal_items: Vec<(i64, String, String, i64, f64, String)>,
+    workouts: Vec<(i64, String, String, Option<i64>, String, String)>,
+    workout_exercises: Vec<(i64, i64, i64, String, Option<i64>, Option<i64>, Option<f64>, String)>,
+    app_settings: Vec<(String, String)>,
+    workout_templates: Vec<(i64, String, String, i64, String)>,
+    workout_template_exercises: Vec<(i64, i64, i64, String, Option<i64>, Option<i64>, Option<f64>, String)>,
+}
+
+fn sync_autoincrement(conn: &Connection) -> Result<(), String> {
+    const TABLES: &[&str] = &[
+        "habits",
+        "foods",
+        "meal_items",
+        "workouts",
+        "workout_exercises",
+        "workout_templates",
+        "workout_template_exercises",
+    ];
+    for table in TABLES {
+        let max: i64 = conn
+            .query_row(
+                &format!("SELECT COALESCE(MAX(id), 0) FROM {}", table),
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO sqlite_sequence (name, seq) VALUES (?1, ?2)
+             ON CONFLICT(name) DO UPDATE SET seq = excluded.seq",
+            params![table, max],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn import_json(state: State<'_, DbState>, json: String) -> Result<(), String> {
+    let p: ImportPayload = serde_json::from_str(&json).map_err(|e| format!("Invalid backup JSON: {}", e))?;
+    if p.version != 1 {
+        return Err(format!("Unsupported export version {}", p.version));
+    }
+    let mut conn = state.0.lock().map_err(|e| e.to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute_batch(
+        r#"
+        DELETE FROM workout_template_exercises;
+        DELETE FROM workout_templates;
+        DELETE FROM workout_exercises;
+        DELETE FROM workouts;
+        DELETE FROM meal_items;
+        DELETE FROM foods;
+        DELETE FROM habit_completions;
+        DELETE FROM habits;
+        DELETE FROM journal_entries;
+        DELETE FROM app_settings;
+        "#,
+    )
+    .map_err(|e| e.to_string())?;
+    for (date, body, updated_at) in p.journal_entries {
+        tx.execute(
+            "INSERT INTO journal_entries (date, body, updated_at) VALUES (?1, ?2, ?3)",
+            params![date, body, updated_at],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for (id, title, sort_order, created_at) in p.habits {
+        tx.execute(
+            "INSERT INTO habits (id, title, sort_order, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, title, sort_order, created_at],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for (habit_id, date, completed) in p.habit_completions {
+        tx.execute(
+            "INSERT INTO habit_completions (habit_id, date, completed) VALUES (?1, ?2, ?3)",
+            params![habit_id, date, completed],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for (id, name, cal, prot, carb, fat, created_at) in p.foods {
+        tx.execute(
+            "INSERT INTO foods (id, name, calories, protein_g, carbs_g, fat_g, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, name, cal, prot, carb, fat, created_at],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for (id, date, meal_label, food_id, servings, note) in p.meal_items {
+        tx.execute(
+            "INSERT INTO meal_items (id, date, meal_label, food_id, servings, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, date, meal_label, food_id, servings, note],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for (id, date, title, duration_min, notes, created_at) in p.workouts {
+        tx.execute(
+            "INSERT INTO workouts (id, date, title, duration_min, notes, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, date, title, duration_min, notes, created_at],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for (id, workout_id, sort_order, name, sets, reps, weight_kg, notes) in p.workout_exercises {
+        tx.execute(
+            r#"INSERT INTO workout_exercises (id, workout_id, sort_order, name, sets, reps, weight_kg, notes)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            params![id, workout_id, sort_order, name, sets, reps, weight_kg, notes],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for (key, value) in p.app_settings {
+        tx.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for (id, name, notes, sort_order, created_at) in p.workout_templates {
+        tx.execute(
+            "INSERT INTO workout_templates (id, name, notes, sort_order, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, name, notes, sort_order, created_at],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    for (id, template_id, sort_order, name, sets, reps, weight_kg, notes) in p.workout_template_exercises {
+        tx.execute(
+            r#"INSERT INTO workout_template_exercises (id, template_id, sort_order, name, sets, reps, weight_kg, notes)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
+            params![id, template_id, sort_order, name, sets, reps, weight_kg, notes],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    sync_autoincrement(&conn)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(p, contents).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn backup_sqlite(app: AppHandle, dest_path: String) -> Result<(), String> {
+    let src_path = db_path(&app)?;
+    let dest = PathBuf::from(dest_path);
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let src = Connection::open_with_flags(
+        &src_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut dst = Connection::open(&dest).map_err(|e| e.to_string())?;
+    {
+        let backup = Backup::new(&src, &mut dst).map_err(|e| e.to_string())?;
+        backup
+            .run_to_completion(100, std::time::Duration::from_millis(250), None)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn restore_sqlite(app: AppHandle, state: State<'_, DbState>, src_path: String) -> Result<(), String> {
+    let dest_path = db_path(&app)?;
+    let src = Path::new(&src_path);
+    if !src.is_file() {
+        return Err("Backup file not found".to_string());
+    }
+    {
+        let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+        let _old = std::mem::replace(
+            &mut *guard,
+            Connection::open_in_memory().map_err(|e| e.to_string())?,
+        );
+    }
+    fs::copy(src, &dest_path).map_err(|e| e.to_string())?;
+    let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+    *guard = Connection::open(&dest_path).map_err(|e| e.to_string())?;
+    migrate(&*guard).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let conn = open_db(app.handle())?;
             app.manage(DbState(Mutex::new(conn)));
@@ -1015,6 +1617,17 @@ pub fn run() {
             main_widget_order_get,
             main_widget_order_set,
             search_global,
+            workout_templates_list,
+            workout_template_create,
+            workout_template_delete,
+            workout_template_update,
+            workout_apply_template,
+            export_json,
+            import_json,
+            backup_sqlite,
+            restore_sqlite,
+            write_text_file,
+            read_text_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

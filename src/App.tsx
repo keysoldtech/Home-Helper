@@ -18,6 +18,7 @@ import { CalendarStrip, addMonths, parseIso } from "./components/CalendarStrip";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { HabitChecklist } from "./components/HabitChecklist";
 import { MainWorkspace } from "./components/MainWorkspace";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { TdeeCalculator } from "./components/TdeeCalculator";
 import "./App.css";
 
@@ -69,6 +70,7 @@ function App() {
   const [nutritionFocusPulse, setNutritionFocusPulse] = useState(0);
   const [pendingFoodName, setPendingFoodName] = useState("");
   const [workoutFocusPulse, setWorkoutFocusPulse] = useState(0);
+  const [templatesRefreshKey, setTemplatesRefreshKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -222,6 +224,29 @@ function App() {
     setNutritionFocusPulse((p) => p + 1);
   };
 
+  const refreshAfterDataChange = useCallback(async () => {
+    if (!selectedDate) return;
+    try {
+      const entry = await journalGet(selectedDate);
+      setJournalBody(entry?.body ?? "");
+      setJournalSavedAt(entry?.updatedAt ?? null);
+      setHabits(await habitsList(selectedDate));
+      const order = await mainWidgetOrderGet();
+      if (order.length === 3) setMainWidgetOrder(order);
+      setNutritionKey((k) => k + 1);
+      setWorkoutRefreshKey((k) => k + 1);
+      setTemplatesRefreshKey((k) => k + 1);
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(String(e));
+    }
+  }, [selectedDate]);
+
+  const onWorkoutTemplateApplied = () => {
+    setWorkoutRefreshKey((k) => k + 1);
+    setWorkoutFocusPulse((p) => p + 1);
+  };
+
   if (!selectedDate) {
     return (
       <div className="app-shell">
@@ -267,6 +292,8 @@ function App() {
             nutritionFocusPulse={nutritionFocusPulse}
             pendingFoodName={pendingFoodName}
             workoutFocusPulse={workoutFocusPulse}
+            templatesRefreshKey={templatesRefreshKey}
+            onWorkoutTemplateApplied={onWorkoutTemplateApplied}
           />
         </section>
 
@@ -302,6 +329,7 @@ function App() {
               setNutritionKey((k) => k + 1);
             }}
           />
+          <SettingsPanel onDataRestored={refreshAfterDataChange} />
         </aside>
       </div>
 

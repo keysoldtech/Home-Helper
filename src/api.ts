@@ -208,3 +208,66 @@ export type SearchHit = {
 export async function searchGlobal(query: string): Promise<SearchHit[]> {
   return invoke<SearchHit[]>("search_global", { query });
 }
+
+export type WorkoutTemplate = {
+  id: number;
+  name: string;
+  notes: string;
+  sortOrder: number;
+  createdAt: string;
+  exercises: WorkoutExercise[];
+};
+
+export async function workoutTemplatesList(): Promise<WorkoutTemplate[]> {
+  return invoke<WorkoutTemplate[]>("workout_templates_list");
+}
+
+export async function workoutTemplateCreate(name: string): Promise<WorkoutTemplate> {
+  return invoke<WorkoutTemplate>("workout_template_create", { name });
+}
+
+export async function workoutTemplateDelete(templateId: number): Promise<void> {
+  return invoke<void>("workout_template_delete", { templateId });
+}
+
+export async function workoutTemplateUpdate(
+  templateId: number,
+  name: string,
+  notes: string,
+  exercises: ExerciseInput[],
+): Promise<WorkoutTemplate> {
+  return invoke<WorkoutTemplate>("workout_template_update", {
+    templateId,
+    name,
+    notes,
+    exercises,
+  });
+}
+
+export async function workoutApplyTemplate(date: string, templateId: number): Promise<Workout> {
+  return invoke<Workout>("workout_apply_template", { date, templateId });
+}
+
+export async function exportJson(): Promise<string> {
+  return invoke<string>("export_json");
+}
+
+export async function importJson(json: string): Promise<void> {
+  return invoke<void>("import_json", { json });
+}
+
+export async function backupSqlite(destPath: string): Promise<void> {
+  return invoke<void>("backup_sqlite", { destPath });
+}
+
+export async function restoreSqlite(srcPath: string): Promise<void> {
+  return invoke<void>("restore_sqlite", { srcPath });
+}
+
+export async function writeTextFile(path: string, contents: string): Promise<void> {
+  return invoke<void>("write_text_file", { path, contents });
+}
+
+export async function readTextFile(path: string): Promise<string> {
+  return invoke<string>("read_text_file", { path });
+}

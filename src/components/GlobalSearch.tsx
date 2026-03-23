@@ -48,8 +48,16 @@ export function GlobalSearch({ onSelectJournalDate, onSelectWorkoutDay, onSelect
     }
     if (hit.kind === "food") {
       onSelectFood(hit.label);
+      return;
+    }
+    if (hit.kind === "template") {
+      scrollToTraining();
     }
   };
+
+  function scrollToTraining() {
+    document.getElementById("training-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 
   return (
     <div className="global-search">
@@ -94,6 +102,8 @@ function kindLabel(kind: string): string {
       return "Workout";
     case "workoutExercise":
       return "Exercise";
+    case "template":
+      return "Template";
     default:
       return kind;
   }

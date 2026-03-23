@@ -8,12 +8,14 @@ import {
   restoreSqlite,
   writeTextFile,
 } from "../api";
+import type { ToastTone } from "../toast";
 
 type Props = {
   onDataRestored: () => void;
+  onNotify: (message: string, tone?: ToastTone) => void;
 };
 
-export function SettingsPanel({ onDataRestored }: Props) {
+export function SettingsPanel({ onDataRestored, onNotify }: Props) {
   const [busy, setBusy] = useState(false);
 
   const onExportJson = async () => {
@@ -27,6 +29,9 @@ export function SettingsPanel({ onDataRestored }: Props) {
     try {
       const json = await exportJson();
       await writeTextFile(path, json);
+      onNotify("Backup saved to file", "success");
+    } catch (e) {
+      onNotify(String(e), "error");
     } finally {
       setBusy(false);
     }
@@ -49,6 +54,8 @@ export function SettingsPanel({ onDataRestored }: Props) {
       const json = await readTextFile(path);
       await importJson(json);
       onDataRestored();
+    } catch (e) {
+      onNotify(String(e), "error");
     } finally {
       setBusy(false);
     }
@@ -64,6 +71,9 @@ export function SettingsPanel({ onDataRestored }: Props) {
     setBusy(true);
     try {
       await backupSqlite(path);
+      onNotify("Database copy saved", "success");
+    } catch (e) {
+      onNotify(String(e), "error");
     } finally {
       setBusy(false);
     }
@@ -85,6 +95,8 @@ export function SettingsPanel({ onDataRestored }: Props) {
     try {
       await restoreSqlite(path);
       onDataRestored();
+    } catch (e) {
+      onNotify(String(e), "error");
     } finally {
       setBusy(false);
     }

@@ -19,6 +19,13 @@ npm run tauri build
 
 Data is stored in the app data directory as `wellness.db` (see Tauri `app_data_dir`).
 
+## UX notes
+
+- Fonts ship with the app (**no Google Fonts at runtime** — works fully offline after install).
+- First-launch **welcome** dialog (dismiss is remembered in `localStorage`).
+- **⌘/Ctrl+K** focuses global search; toasts for success/error on backup and many operations.
+- **Skip link** and focus-visible styles for keyboard users.
+
 ## Roadmap
 
 Optional cloud sync, richer analytics, and more calculator widgets if there is demand.

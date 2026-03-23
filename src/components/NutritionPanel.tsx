@@ -21,9 +21,12 @@ function round1(n: number): string {
 
 type Props = {
   date: string;
+  /** When this increments, focus food search and optionally pre-select a food by name. */
+  focusPulse?: number;
+  pendingFoodName?: string;
 };
 
-export function NutritionPanel({ date }: Props) {
+export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "" }: Props) {
   const [data, setData] = useState<DayNutrition | null>(null);
   const [targetsEdit, setTargetsEdit] = useState<MacroTargets | null>(null);
   const [showTargets, setShowTargets] = useState(false);
@@ -73,6 +76,28 @@ export function NutritionPanel({ date }: Props) {
     };
   }, [foodQuery]);
 
+  useEffect(() => {
+    if (focusPulse === 0) return;
+    const name = pendingFoodName.trim();
+    if (name) {
+      setFoodQuery(name);
+      setPickedFood(null);
+      void (async () => {
+        try {
+          const list = await foodsList(name);
+          const pick = list.find((f) => f.name === name) ?? list[0];
+          if (pick) setPickedFood(pick);
+        } catch {
+          /* ignore */
+        }
+      })();
+    }
+    requestAnimationFrame(() => {
+      document.getElementById("nutrition-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      document.getElementById("nutrition-food-search")?.focus();
+    });
+  }, [focusPulse, pendingFoodName]);
+
   const onSaveTargets = async () => {
     if (!targetsEdit) return;
     await macroTargetsSet(targetsEdit);
@@ -112,7 +137,7 @@ export function NutritionPanel({ date }: Props) {
 
   if (!data || !targetsEdit) {
     return (
-      <div className="panel nutrition-panel">
+      <div className="panel nutrition-panel" id="nutrition-panel">
         <h2 className="panel__title">Nutrition</h2>
         <p className="muted">Loading…</p>
       </div>
@@ -122,7 +147,7 @@ export function NutritionPanel({ date }: Props) {
   const { totals, targets, items } = data;
 
   return (
-    <div className="panel nutrition-panel">
+    <div className="panel nutrition-panel" id="nutrition-panel">
       <div className="panel__head panel__head--row">
         <h2 className="panel__title">Nutrition</h2>
         <button type="button" className="btn-text" onClick={() => setShowTargets((s) => !s)}>
@@ -221,6 +246,7 @@ export function NutritionPanel({ date }: Props) {
         <label className="meal-add-form__field meal-add-form__field--full">
           <span className="small muted">Search food</span>
           <input
+            id="nutrition-food-search"
             type="text"
             placeholder="Type to search or pick below"
             value={foodQuery}

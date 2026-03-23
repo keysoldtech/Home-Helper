@@ -186,3 +186,25 @@ export async function workoutUpdate(
 export async function workoutDelete(workoutId: number): Promise<void> {
   return invoke<void>("workout_delete", { workoutId });
 }
+
+export type MainWidgetId = "journal" | "nutrition" | "training";
+
+export async function mainWidgetOrderGet(): Promise<MainWidgetId[]> {
+  return invoke<MainWidgetId[]>("main_widget_order_get");
+}
+
+export async function mainWidgetOrderSet(order: MainWidgetId[]): Promise<MainWidgetId[]> {
+  return invoke<MainWidgetId[]>("main_widget_order_set", { order });
+}
+
+export type SearchHit = {
+  kind: string;
+  id: string;
+  date: string | null;
+  label: string;
+  detail: string;
+};
+
+export async function searchGlobal(query: string): Promise<SearchHit[]> {
+  return invoke<SearchHit[]>("search_global", { query });
+}

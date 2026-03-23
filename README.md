@@ -1,6 +1,6 @@
 # Wellness Journal
 
-Local-first desktop journal focused on healthy routines: daily notes, **nutrition logging** (foods, meals, macro totals vs targets), **workout logging** with exercises, draggable habit checklists, a calendar, and a TDEE calculator. Built with **Tauri 2**, **React**, **TypeScript**, and **SQLite** (bundled via `rusqlite`).
+Local-first desktop journal focused on healthy routines: daily notes, **nutrition logging** (foods, meals, macro totals vs targets), **workout logging** with exercises, draggable habit checklists, a **reorderable main column** (persisted), **global search** across journal text, foods, and workouts, plus a calendar and TDEE calculator. Built with **Tauri 2**, **React**, **TypeScript**, and **SQLite** (bundled via `rusqlite`).
 
 ## Development
 

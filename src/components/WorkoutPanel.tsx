@@ -10,6 +10,8 @@ import {
 
 type Props = {
   date: string;
+  /** When this increments, scroll training panel into view. */
+  focusPulse?: number;
 };
 
 const emptyExercise = (): ExerciseInput => ({
@@ -20,7 +22,7 @@ const emptyExercise = (): ExerciseInput => ({
   notes: "",
 });
 
-export function WorkoutPanel({ date }: Props) {
+export function WorkoutPanel({ date, focusPulse = 0 }: Props) {
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [openId, setOpenId] = useState<number | null>(null);
   const [draft, setDraft] = useState<{
@@ -45,6 +47,13 @@ export function WorkoutPanel({ date }: Props) {
       cancelled = true;
     };
   }, [date]);
+
+  useEffect(() => {
+    if (focusPulse === 0) return;
+    requestAnimationFrame(() => {
+      document.getElementById("training-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }, [focusPulse]);
 
   const startEdit = (w: Workout) => {
     setOpenId(w.id);
@@ -97,7 +106,7 @@ export function WorkoutPanel({ date }: Props) {
   };
 
   return (
-    <div className="panel workout-panel">
+    <div className="panel workout-panel" id="training-panel">
       <div className="panel__head panel__head--row">
         <h2 className="panel__title">Training</h2>
       </div>

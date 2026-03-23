@@ -1,6 +1,7 @@
 use chrono::NaiveDate;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -90,6 +91,10 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?1, ?2)",
         params![KEY_MACRO_TARGETS, default_macro_targets_json()],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?1, ?2)",
+        params![KEY_MAIN_WIDGET_ORDER, default_main_widget_order_json()],
     )?;
     let food_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM foods", [], |r| r.get(0))
@@ -201,9 +206,14 @@ struct WorkoutDto {
 }
 
 const KEY_MACRO_TARGETS: &str = "macro_targets";
+const KEY_MAIN_WIDGET_ORDER: &str = "main_widget_order";
 
 fn default_macro_targets_json() -> String {
     r#"{"calories":2000,"protein_g":150,"carbs_g":200,"fat_g":65}"#.to_string()
+}
+
+fn default_main_widget_order_json() -> String {
+    r#"["journal","nutrition","training"]"#.to_string()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -780,6 +790,199 @@ fn workout_update(
     workout_to_dto(&conn, workout_id)
 }
 
+const MAIN_WIDGET_IDS: &[&str] = &["journal", "nutrition", "training"];
+
+fn normalize_widget_order(ids: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        let t = id.trim();
+        if MAIN_WIDGET_IDS.iter().any(|&x| x == t) && !seen.contains(t) {
+            seen.insert(t.to_string());
+            out.push(t.to_string());
+        }
+    }
+    for w in MAIN_WIDGET_IDS {
+        if !seen.contains(*w) {
+            out.push((*w).to_string());
+        }
+    }
+    out
+}
+
+#[tauri::command]
+fn main_widget_order_get(state: State<'_, DbState>) -> Result<Vec<String>, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![KEY_MAIN_WIDGET_ORDER],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let parsed: Vec<String> = match raw {
+        Some(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
+            serde_json::from_str(&default_main_widget_order_json()).unwrap_or_default()
+        }),
+        None => serde_json::from_str(&default_main_widget_order_json()).unwrap_or_default(),
+    };
+    Ok(normalize_widget_order(&parsed))
+}
+
+#[tauri::command]
+fn main_widget_order_set(state: State<'_, DbState>, order: Vec<String>) -> Result<Vec<String>, String> {
+    let normalized = normalize_widget_order(&order);
+    if normalized.len() != MAIN_WIDGET_IDS.len() {
+        return Err("Invalid widget order".to_string());
+    }
+    let json = serde_json::to_string(&normalized).map_err(|e| e.to_string())?;
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![KEY_MAIN_WIDGET_ORDER, json],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(normalized)
+}
+
+fn like_pattern(q: &str) -> String {
+    let safe: String = q.chars().filter(|c| *c != '%' && *c != '_').collect();
+    format!("%{}%", safe)
+}
+
+fn snippet_text(s: &str, max: usize) -> String {
+    let t = s.trim();
+    if t.len() <= max {
+        return t.to_string();
+    }
+    format!("{}…", t.chars().take(max).collect::<String>())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchHitDto {
+    kind: String,
+    id: String,
+    date: Option<String>,
+    label: String,
+    detail: String,
+}
+
+#[tauri::command]
+fn search_global(state: State<'_, DbState>, query: String) -> Result<Vec<SearchHitDto>, String> {
+    let q = query.trim();
+    if q.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let pat = like_pattern(q);
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let mut out: Vec<SearchHitDto> = Vec::new();
+
+    let mut j = conn
+        .prepare("SELECT date, body FROM journal_entries WHERE body LIKE ?1 ORDER BY date DESC LIMIT 20")
+        .map_err(|e| e.to_string())?;
+    let jrows = j
+        .query_map(params![pat], |r| {
+            let date: String = r.get(0)?;
+            let body: String = r.get(1)?;
+            Ok(SearchHitDto {
+                kind: "journal".to_string(),
+                id: date.clone(),
+                date: Some(date.clone()),
+                label: format!("Journal · {}", date),
+                detail: snippet_text(&body, 140),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    for row in jrows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+
+    let mut f = conn
+        .prepare("SELECT id, name, calories FROM foods WHERE name LIKE ?1 ORDER BY name COLLATE NOCASE LIMIT 20")
+        .map_err(|e| e.to_string())?;
+    let frows = f
+        .query_map(params![pat], |r| {
+            let id: i64 = r.get(0)?;
+            let name: String = r.get(1)?;
+            let cal: f64 = r.get(2)?;
+            Ok(SearchHitDto {
+                kind: "food".to_string(),
+                id: id.to_string(),
+                date: None,
+                label: name,
+                detail: format!("{:.0} kcal (per serving)", cal),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    for row in frows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+
+    let mut w = conn
+        .prepare(
+            "SELECT id, date, title, notes FROM workouts WHERE title LIKE ?1 OR notes LIKE ?1 ORDER BY date DESC, id DESC LIMIT 20",
+        )
+        .map_err(|e| e.to_string())?;
+    let wrows = w
+        .query_map(params![pat], |r| {
+            let id: i64 = r.get(0)?;
+            let date: String = r.get(1)?;
+            let title: String = r.get(2)?;
+            let notes: String = r.get(3)?;
+            let detail = if notes.is_empty() {
+                format!("Day {}", date)
+            } else {
+                snippet_text(&notes, 120)
+            };
+            Ok(SearchHitDto {
+                kind: "workout".to_string(),
+                id: id.to_string(),
+                date: Some(date),
+                label: title,
+                detail,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    for row in wrows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+
+    let mut ex = conn
+        .prepare(
+            r#"
+            SELECT w.id, w.date, w.title, e.name
+            FROM workout_exercises e
+            JOIN workouts w ON w.id = e.workout_id
+            WHERE e.name LIKE ?1
+            ORDER BY w.date DESC, w.id DESC, e.sort_order ASC
+            LIMIT 20
+            "#,
+        )
+        .map_err(|e| e.to_string())?;
+    let exrows = ex
+        .query_map(params![pat], |r| {
+            let wid: i64 = r.get(0)?;
+            let date: String = r.get(1)?;
+            let title: String = r.get(2)?;
+            let ename: String = r.get(3)?;
+            Ok(SearchHitDto {
+                kind: "workoutExercise".to_string(),
+                id: wid.to_string(),
+                date: Some(date),
+                label: format!("{} — {}", title, ename),
+                detail: "Exercise in workout log".to_string(),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    for row in exrows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+
+    Ok(out)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -809,6 +1012,9 @@ pub fn run() {
             workout_create,
             workout_update,
             workout_delete,
+            main_widget_order_get,
+            main_widget_order_set,
+            search_global,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

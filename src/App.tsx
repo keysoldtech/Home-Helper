@@ -10,19 +10,23 @@ import {
   getToday,
   macroTargetsGet,
   macroTargetsSet,
+  mainWidgetOrderGet,
   type Habit,
+  type MainWidgetId,
 } from "./api";
 import { CalendarStrip, addMonths, parseIso } from "./components/CalendarStrip";
+import { GlobalSearch } from "./components/GlobalSearch";
 import { HabitChecklist } from "./components/HabitChecklist";
-import { NutritionPanel } from "./components/NutritionPanel";
+import { MainWorkspace } from "./components/MainWorkspace";
 import { TdeeCalculator } from "./components/TdeeCalculator";
-import { WorkoutPanel } from "./components/WorkoutPanel";
 import "./App.css";
 
 function startOfMonthFromIso(iso: string): Date {
   const d = parseIso(iso);
   return new Date(d.getFullYear(), d.getMonth(), 1);
 }
+
+const DEFAULT_WIDGET_ORDER: MainWidgetId[] = ["journal", "nutrition", "training"];
 
 function useDebouncedCallback<A extends unknown[]>(
   fn: (...args: A) => void,
@@ -44,6 +48,12 @@ function useDebouncedCallback<A extends unknown[]>(
   );
 }
 
+function scrollToId(id: string) {
+  requestAnimationFrame(() => {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+}
+
 function App() {
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [displayMonth, setDisplayMonth] = useState<Date>(() => new Date());
@@ -54,6 +64,11 @@ function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [nutritionKey, setNutritionKey] = useState(0);
+  const [workoutRefreshKey, setWorkoutRefreshKey] = useState(0);
+  const [mainWidgetOrder, setMainWidgetOrder] = useState<MainWidgetId[]>(DEFAULT_WIDGET_ORDER);
+  const [nutritionFocusPulse, setNutritionFocusPulse] = useState(0);
+  const [pendingFoodName, setPendingFoodName] = useState("");
+  const [workoutFocusPulse, setWorkoutFocusPulse] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,6 +81,21 @@ function App() {
         }
       } catch (e) {
         if (!cancelled) setLoadError(String(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const order = await mainWidgetOrderGet();
+        if (!cancelled && order.length === 3) setMainWidgetOrder(order);
+      } catch {
+        /* keep default */
       }
     })();
     return () => {
@@ -173,6 +203,25 @@ function App() {
     }
   };
 
+  const goToJournalDay = (iso: string) => {
+    setSelectedDate(iso);
+    setDisplayMonth(startOfMonthFromIso(iso));
+    scrollToId("journal-panel");
+  };
+
+  const goToWorkoutDay = (iso: string) => {
+    setSelectedDate(iso);
+    setDisplayMonth(startOfMonthFromIso(iso));
+    setWorkoutRefreshKey((k) => k + 1);
+    setWorkoutFocusPulse((p) => p + 1);
+    scrollToId("training-panel");
+  };
+
+  const goToFoodSearch = (foodName: string) => {
+    setPendingFoodName(foodName);
+    setNutritionFocusPulse((p) => p + 1);
+  };
+
   if (!selectedDate) {
     return (
       <div className="app-shell">
@@ -184,13 +233,20 @@ function App() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div>
+        <div className="app-header__lead">
           <h1 className="app-title">Wellness Journal</h1>
           <p className="app-subtitle">Local journal, habits, and health tools — all offline.</p>
+          <GlobalSearch
+            onSelectJournalDate={goToJournalDay}
+            onSelectWorkoutDay={goToWorkoutDay}
+            onSelectFood={(name) => goToFoodSearch(name)}
+          />
         </div>
         <div className="app-meta">
           <span className="muted">Selected day</span>{" "}
-          <strong>{parseIso(selectedDate).toLocaleDateString(undefined, { weekday: "long", dateStyle: "medium" })}</strong>
+          <strong>
+            {parseIso(selectedDate).toLocaleDateString(undefined, { weekday: "long", dateStyle: "medium" })}
+          </strong>
         </div>
       </header>
 
@@ -198,29 +254,20 @@ function App() {
 
       <div className="layout">
         <section className="layout__main">
-          <div className="stack-main">
-            <div className="panel journal-panel">
-              <div className="panel__head">
-                <h2>Daily journal</h2>
-                <span className="save-pill" data-state={saveState}>
-                  {saveState === "saving" && "Saving…"}
-                  {saveState === "saved" && "Saved"}
-                  {saveState === "idle" && journalSavedAt && `Updated ${new Date(journalSavedAt).toLocaleTimeString()}`}
-                  {saveState === "idle" && !journalSavedAt && "Draft"}
-                </span>
-              </div>
-              <textarea
-                className="journal-input"
-                placeholder="Reflect on sleep, stress, meals, movement, wins…"
-                value={journalBody}
-                onChange={(e) => onJournalChange(e.target.value)}
-                rows={10}
-                spellCheck
-              />
-            </div>
-            <NutritionPanel key={`${selectedDate}-${nutritionKey}`} date={selectedDate} />
-            <WorkoutPanel date={selectedDate} />
-          </div>
+          <MainWorkspace
+            order={mainWidgetOrder}
+            onOrderChange={setMainWidgetOrder}
+            selectedDate={selectedDate}
+            journalBody={journalBody}
+            journalSavedAt={journalSavedAt}
+            saveState={saveState}
+            onJournalChange={onJournalChange}
+            nutritionKey={nutritionKey}
+            workoutRefreshKey={workoutRefreshKey}
+            nutritionFocusPulse={nutritionFocusPulse}
+            pendingFoodName={pendingFoodName}
+            workoutFocusPulse={workoutFocusPulse}
+          />
         </section>
 
         <aside className="layout__widgets">

@@ -1,6 +1,6 @@
 use chrono::NaiveDate;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -65,8 +65,51 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             notes TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS workout_exercises (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            workout_id INTEGER NOT NULL REFERENCES workouts(id) ON DELETE CASCADE,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            name TEXT NOT NULL,
+            sets INTEGER,
+            reps INTEGER,
+            weight_kg REAL,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY NOT NULL,
+            value TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_meal_items_date ON meal_items(date);
+        CREATE INDEX IF NOT EXISTS idx_workouts_date ON workouts(date);
+        CREATE INDEX IF NOT EXISTS idx_workout_exercises_workout ON workout_exercises(workout_id);
         "#,
     )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?1, ?2)",
+        params![KEY_MACRO_TARGETS, default_macro_targets_json()],
+    )?;
+    let food_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM foods", [], |r| r.get(0))
+        .unwrap_or(0);
+    if food_count == 0 {
+        let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string();
+        let seeds: &[(&str, f64, f64, f64, f64)] = &[
+            ("Oats (dry, 40g)", 150.0, 5.5, 27.0, 2.6),
+            ("Greek yogurt (plain, 200g)", 130.0, 17.0, 6.0, 3.5),
+            ("Chicken breast (100g)", 165.0, 31.0, 0.0, 3.6),
+            ("Banana (medium)", 105.0, 1.3, 27.0, 0.4),
+            ("Eggs (2 large)", 140.0, 12.0, 1.0, 10.0),
+        ];
+        for (name, cal, p, c, f) in seeds {
+            conn.execute(
+                "INSERT INTO foods (name, calories, protein_g, carbs_g, fat_g, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![name, cal, p, c, f, now],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -92,6 +135,109 @@ struct HabitDto {
     title: String,
     sort_order: i64,
     completed: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FoodDto {
+    id: i64,
+    name: String,
+    calories: f64,
+    protein_g: f64,
+    carbs_g: f64,
+    fat_g: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MealItemDto {
+    id: i64,
+    date: String,
+    meal_label: String,
+    servings: f64,
+    note: String,
+    food: FoodDto,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MacroTargetsDto {
+    calories: f64,
+    protein_g: f64,
+    carbs_g: f64,
+    fat_g: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DayNutritionDto {
+    totals: MacroTargetsDto,
+    targets: MacroTargetsDto,
+    items: Vec<MealItemDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutExerciseDto {
+    id: i64,
+    sort_order: i64,
+    name: String,
+    sets: Option<i64>,
+    reps: Option<i64>,
+    weight_kg: Option<f64>,
+    notes: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutDto {
+    id: i64,
+    date: String,
+    title: String,
+    duration_min: Option<i64>,
+    notes: String,
+    created_at: String,
+    exercises: Vec<WorkoutExerciseDto>,
+}
+
+const KEY_MACRO_TARGETS: &str = "macro_targets";
+
+fn default_macro_targets_json() -> String {
+    r#"{"calories":2000,"protein_g":150,"carbs_g":200,"fat_g":65}"#.to_string()
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MacroTargetsJson {
+    calories: f64,
+    protein_g: f64,
+    carbs_g: f64,
+    fat_g: f64,
+}
+
+fn parse_macro_targets(s: &str) -> Result<MacroTargetsDto, String> {
+    let v: MacroTargetsJson = serde_json::from_str(s).map_err(|e| e.to_string())?;
+    Ok(MacroTargetsDto {
+        calories: v.calories,
+        protein_g: v.protein_g,
+        carbs_g: v.carbs_g,
+        fat_g: v.fat_g,
+    })
+}
+
+fn macro_targets_from_conn(conn: &Connection) -> Result<MacroTargetsDto, String> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![KEY_MACRO_TARGETS],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    match raw {
+        Some(s) => parse_macro_targets(&s),
+        None => parse_macro_targets(&default_macro_targets_json()),
+    }
 }
 
 fn today_iso() -> String {
@@ -240,6 +386,400 @@ fn meta_today() -> String {
     today_iso()
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExerciseIn {
+    name: String,
+    sets: Option<i64>,
+    reps: Option<i64>,
+    #[serde(rename = "weightKg")]
+    weight_kg: Option<f64>,
+    #[serde(default)]
+    notes: String,
+}
+
+fn row_to_food(id: i64, name: String, calories: f64, p: f64, c: f64, f: f64) -> FoodDto {
+    FoodDto {
+        id,
+        name,
+        calories,
+        protein_g: p,
+        carbs_g: c,
+        fat_g: f,
+    }
+}
+
+#[tauri::command]
+fn foods_list(state: State<'_, DbState>, search: Option<String>) -> Result<Vec<FoodDto>, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    if let Some(ref q) = search {
+        let q = q.trim();
+        if !q.is_empty() {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, name, calories, protein_g, carbs_g, fat_g FROM foods
+                     WHERE name LIKE '%' || ?1 || '%' ORDER BY name COLLATE NOCASE LIMIT 120",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![q], |r| {
+                    Ok(row_to_food(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+            return Ok(out);
+        }
+    }
+    let mut stmt = conn
+        .prepare("SELECT id, name, calories, protein_g, carbs_g, fat_g FROM foods ORDER BY id DESC LIMIT 80")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(row_to_food(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn food_create(
+    state: State<'_, DbState>,
+    name: String,
+    calories: f64,
+    protein_g: f64,
+    carbs_g: f64,
+    fat_g: f64,
+) -> Result<FoodDto, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Food name cannot be empty".to_string());
+    }
+    if calories < 0.0 || protein_g < 0.0 || carbs_g < 0.0 || fat_g < 0.0 {
+        return Err("Macros cannot be negative".to_string());
+    }
+    let created = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string();
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO foods (name, calories, protein_g, carbs_g, fat_g, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![name, calories, protein_g, carbs_g, fat_g, created],
+    )
+    .map_err(|e| e.to_string())?;
+    let id = conn.last_insert_rowid();
+    Ok(row_to_food(id, name.to_string(), calories, protein_g, carbs_g, fat_g))
+}
+
+#[tauri::command]
+fn meal_add_item(
+    state: State<'_, DbState>,
+    date: String,
+    meal_label: String,
+    food_id: i64,
+    servings: f64,
+    note: String,
+) -> Result<MealItemDto, String> {
+    validate_date(&date)?;
+    if servings <= 0.0 || !servings.is_finite() {
+        return Err("Servings must be a positive number".to_string());
+    }
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let food = conn
+        .query_row(
+            "SELECT id, name, calories, protein_g, carbs_g, fat_g FROM foods WHERE id = ?1",
+            params![food_id],
+            |r| Ok(row_to_food(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO meal_items (date, meal_label, food_id, servings, note) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![date, meal_label.trim(), food_id, servings, note.trim()],
+    )
+    .map_err(|e| e.to_string())?;
+    let id = conn.last_insert_rowid();
+    let meal_label = meal_label.trim().to_string();
+    let note = note.trim().to_string();
+    Ok(MealItemDto {
+        id,
+        date,
+        meal_label,
+        servings,
+        note,
+        food,
+    })
+}
+
+#[tauri::command]
+fn meal_delete_item(state: State<'_, DbState>, meal_item_id: i64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM meal_items WHERE id = ?1", params![meal_item_id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn nutrition_day(state: State<'_, DbState>, date: String) -> Result<DayNutritionDto, String> {
+    validate_date(&date)?;
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let targets = macro_targets_from_conn(&conn)?;
+    let totals_row = conn
+        .query_row(
+            r#"
+            SELECT
+              COALESCE(SUM(mi.servings * f.calories), 0),
+              COALESCE(SUM(mi.servings * f.protein_g), 0),
+              COALESCE(SUM(mi.servings * f.carbs_g), 0),
+              COALESCE(SUM(mi.servings * f.fat_g), 0)
+            FROM meal_items mi
+            JOIN foods f ON f.id = mi.food_id
+            WHERE mi.date = ?1
+            "#,
+            params![date],
+            |r| {
+                Ok((
+                    r.get::<_, f64>(0)?,
+                    r.get::<_, f64>(1)?,
+                    r.get::<_, f64>(2)?,
+                    r.get::<_, f64>(3)?,
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    let totals = MacroTargetsDto {
+        calories: totals_row.0,
+        protein_g: totals_row.1,
+        carbs_g: totals_row.2,
+        fat_g: totals_row.3,
+    };
+    let mut stmt = conn
+        .prepare(
+            r#"
+        SELECT mi.id, mi.date, mi.meal_label, mi.servings, mi.note,
+               f.id, f.name, f.calories, f.protein_g, f.carbs_g, f.fat_g
+        FROM meal_items mi
+        JOIN foods f ON f.id = mi.food_id
+        WHERE mi.date = ?1
+        ORDER BY mi.id ASC
+        "#,
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![date], |r| {
+            Ok(MealItemDto {
+                id: r.get(0)?,
+                date: r.get(1)?,
+                meal_label: r.get(2)?,
+                servings: r.get(3)?,
+                note: r.get(4)?,
+                food: row_to_food(r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(DayNutritionDto {
+        totals,
+        targets,
+        items,
+    })
+}
+
+#[tauri::command]
+fn macro_targets_get(state: State<'_, DbState>) -> Result<MacroTargetsDto, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    macro_targets_from_conn(&conn)
+}
+
+#[tauri::command]
+fn macro_targets_set(state: State<'_, DbState>, targets: MacroTargetsJson) -> Result<MacroTargetsDto, String> {
+    if targets.calories < 0.0
+        || targets.protein_g < 0.0
+        || targets.carbs_g < 0.0
+        || targets.fat_g < 0.0
+    {
+        return Err("Targets cannot be negative".to_string());
+    }
+    let dto = MacroTargetsDto {
+        calories: targets.calories,
+        protein_g: targets.protein_g,
+        carbs_g: targets.carbs_g,
+        fat_g: targets.fat_g,
+    };
+    let json = serde_json::to_string(&MacroTargetsJson {
+        calories: dto.calories,
+        protein_g: dto.protein_g,
+        carbs_g: dto.carbs_g,
+        fat_g: dto.fat_g,
+    })
+    .map_err(|e| e.to_string())?;
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![KEY_MACRO_TARGETS, json],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(dto)
+}
+
+fn workout_row(
+    conn: &Connection,
+    id: i64,
+) -> Result<(String, String, Option<i64>, String, String), String> {
+    conn.query_row(
+        "SELECT date, title, duration_min, notes, created_at FROM workouts WHERE id = ?1",
+        params![id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn load_workout_exercises(conn: &Connection, workout_id: i64) -> Result<Vec<WorkoutExerciseDto>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, sort_order, name, sets, reps, weight_kg, notes FROM workout_exercises WHERE workout_id = ?1 ORDER BY sort_order ASC, id ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![workout_id], |r| {
+            Ok(WorkoutExerciseDto {
+                id: r.get(0)?,
+                sort_order: r.get(1)?,
+                name: r.get(2)?,
+                sets: r.get(3)?,
+                reps: r.get(4)?,
+                weight_kg: r.get(5)?,
+                notes: r.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+fn workout_to_dto(conn: &Connection, id: i64) -> Result<WorkoutDto, String> {
+    let (date, title, duration_min, notes, created_at) = workout_row(conn, id)?;
+    let exercises = load_workout_exercises(conn, id)?;
+    Ok(WorkoutDto {
+        id,
+        date,
+        title,
+        duration_min,
+        notes,
+        created_at,
+        exercises,
+    })
+}
+
+#[tauri::command]
+fn workouts_list_day(state: State<'_, DbState>, date: String) -> Result<Vec<WorkoutDto>, String> {
+    validate_date(&date)?;
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT id FROM workouts WHERE date = ?1 ORDER BY id ASC")
+        .map_err(|e| e.to_string())?;
+    let ids = stmt
+        .query_map(params![date], |r| r.get::<_, i64>(0))
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for id in ids {
+        let id = id.map_err(|e| e.to_string())?;
+        out.push(workout_to_dto(&conn, id)?);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn workout_create(
+    state: State<'_, DbState>,
+    date: String,
+    title: String,
+    duration_min: Option<i64>,
+    notes: String,
+) -> Result<WorkoutDto, String> {
+    validate_date(&date)?;
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("Workout title cannot be empty".to_string());
+    }
+    let notes = notes.trim().to_string();
+    let created = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string();
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO workouts (date, title, duration_min, notes, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![date, title, duration_min, notes, created],
+    )
+    .map_err(|e| e.to_string())?;
+    let id = conn.last_insert_rowid();
+    workout_to_dto(&conn, id)
+}
+
+#[tauri::command]
+fn workout_delete(state: State<'_, DbState>, workout_id: i64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM workouts WHERE id = ?1", params![workout_id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn workout_update(
+    state: State<'_, DbState>,
+    workout_id: i64,
+    title: String,
+    duration_min: Option<i64>,
+    notes: String,
+    exercises: Vec<ExerciseIn>,
+) -> Result<WorkoutDto, String> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("Workout title cannot be empty".to_string());
+    }
+    let notes = notes.trim().to_string();
+    {
+        let mut conn = state.0.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE workouts SET title = ?1, duration_min = ?2, notes = ?3 WHERE id = ?4",
+            params![title, duration_min, notes, workout_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM workout_exercises WHERE workout_id = ?1", params![workout_id])
+            .map_err(|e| e.to_string())?;
+        for (i, ex) in exercises.iter().enumerate() {
+            let name = ex.name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            tx.execute(
+                r#"INSERT INTO workout_exercises (workout_id, sort_order, name, sets, reps, weight_kg, notes)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+                params![
+                    workout_id,
+                    i as i64,
+                    name,
+                    ex.sets,
+                    ex.reps,
+                    ex.weight_kg,
+                    ex.notes.trim(),
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    workout_to_dto(&conn, workout_id)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -258,6 +798,17 @@ pub fn run() {
             habit_toggle,
             habit_delete,
             meta_today,
+            foods_list,
+            food_create,
+            meal_add_item,
+            meal_delete_item,
+            nutrition_day,
+            macro_targets_get,
+            macro_targets_set,
+            workouts_list_day,
+            workout_create,
+            workout_update,
+            workout_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

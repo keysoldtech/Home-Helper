@@ -8,11 +8,15 @@ import {
   journalGet,
   journalSave,
   getToday,
+  macroTargetsGet,
+  macroTargetsSet,
   type Habit,
 } from "./api";
 import { CalendarStrip, addMonths, parseIso } from "./components/CalendarStrip";
 import { HabitChecklist } from "./components/HabitChecklist";
+import { NutritionPanel } from "./components/NutritionPanel";
 import { TdeeCalculator } from "./components/TdeeCalculator";
+import { WorkoutPanel } from "./components/WorkoutPanel";
 import "./App.css";
 
 function startOfMonthFromIso(iso: string): Date {
@@ -49,6 +53,7 @@ function App() {
   const [newHabitTitle, setNewHabitTitle] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [nutritionKey, setNutritionKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -193,24 +198,28 @@ function App() {
 
       <div className="layout">
         <section className="layout__main">
-          <div className="panel journal-panel">
-            <div className="panel__head">
-              <h2>Daily journal</h2>
-              <span className="save-pill" data-state={saveState}>
-                {saveState === "saving" && "Saving…"}
-                {saveState === "saved" && "Saved"}
-                {saveState === "idle" && journalSavedAt && `Updated ${new Date(journalSavedAt).toLocaleTimeString()}`}
-                {saveState === "idle" && !journalSavedAt && "Draft"}
-              </span>
+          <div className="stack-main">
+            <div className="panel journal-panel">
+              <div className="panel__head">
+                <h2>Daily journal</h2>
+                <span className="save-pill" data-state={saveState}>
+                  {saveState === "saving" && "Saving…"}
+                  {saveState === "saved" && "Saved"}
+                  {saveState === "idle" && journalSavedAt && `Updated ${new Date(journalSavedAt).toLocaleTimeString()}`}
+                  {saveState === "idle" && !journalSavedAt && "Draft"}
+                </span>
+              </div>
+              <textarea
+                className="journal-input"
+                placeholder="Reflect on sleep, stress, meals, movement, wins…"
+                value={journalBody}
+                onChange={(e) => onJournalChange(e.target.value)}
+                rows={10}
+                spellCheck
+              />
             </div>
-            <textarea
-              className="journal-input"
-              placeholder="Reflect on sleep, stress, meals, movement, wins…"
-              value={journalBody}
-              onChange={(e) => onJournalChange(e.target.value)}
-              rows={14}
-              spellCheck
-            />
+            <NutritionPanel key={`${selectedDate}-${nutritionKey}`} date={selectedDate} />
+            <WorkoutPanel date={selectedDate} />
           </div>
         </section>
 
@@ -239,7 +248,13 @@ function App() {
             />
             <button type="submit">Add</button>
           </form>
-          <TdeeCalculator />
+          <TdeeCalculator
+            onApplyTdee={async (tdee) => {
+              const cur = await macroTargetsGet();
+              await macroTargetsSet({ ...cur, calories: tdee });
+              setNutritionKey((k) => k + 1);
+            }}
+          />
         </aside>
       </div>
 

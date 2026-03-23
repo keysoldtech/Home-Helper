@@ -1,6 +1,6 @@
 # Wellness Journal
 
-Local-first desktop journal focused on healthy routines: daily notes, draggable habit checklists, a calendar, and a TDEE calculator. Built with **Tauri 2**, **React**, **TypeScript**, and **SQLite** (bundled via `rusqlite`).
+Local-first desktop journal focused on healthy routines: daily notes, **nutrition logging** (foods, meals, macro totals vs targets), **workout logging** with exercises, draggable habit checklists, a calendar, and a TDEE calculator. Built with **Tauri 2**, **React**, **TypeScript**, and **SQLite** (bundled via `rusqlite`).
 
 ## Development
 
@@ -21,4 +21,4 @@ Data is stored in the app data directory as `wellness.db` (see Tauri `app_data_d
 
 ## Roadmap
 
-Nutrition logging, workout templates, export/backup, and a full drag-and-drop widget board are planned on top of this foundation.
+Workout templates, export/backup, global search, and a full drag-and-drop widget board are planned on top of this foundation.

@@ -21,7 +21,12 @@ const activityOptions: { value: number; label: string }[] = [
   { value: 1.9, label: "Very active / physical job" },
 ];
 
-export function TdeeCalculator() {
+type Props = {
+  /** When set, shows a button to copy TDEE into saved daily calorie target. */
+  onApplyTdee?: (tdee: number) => void | Promise<void>;
+};
+
+export function TdeeCalculator({ onApplyTdee }: Props) {
   const [sex, setSex] = useState<"male" | "female">("female");
   const [age, setAge] = useState(30);
   const [weightKg, setWeightKg] = useState(70);
@@ -95,6 +100,15 @@ export function TdeeCalculator() {
           <span className="muted">TDEE</span> <strong>{result.tdee}</strong> kcal/day
         </div>
       </div>
+      {onApplyTdee && (
+        <button
+          type="button"
+          className="btn-text btn-small calc-apply"
+          onClick={() => onApplyTdee(result.tdee)}
+        >
+          Use TDEE as calorie target
+        </button>
+      )}
     </div>
   );
 }

@@ -13,6 +13,65 @@ export type Habit = {
   completed: boolean;
 };
 
+export type Food = {
+  id: number;
+  name: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+};
+
+export type MealItem = {
+  id: number;
+  date: string;
+  mealLabel: string;
+  servings: number;
+  note: string;
+  food: Food;
+};
+
+export type MacroTargets = {
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+};
+
+export type DayNutrition = {
+  totals: MacroTargets;
+  targets: MacroTargets;
+  items: MealItem[];
+};
+
+export type WorkoutExercise = {
+  id: number;
+  sortOrder: number;
+  name: string;
+  sets: number | null;
+  reps: number | null;
+  weightKg: number | null;
+  notes: string;
+};
+
+export type Workout = {
+  id: number;
+  date: string;
+  title: string;
+  durationMin: number | null;
+  notes: string;
+  createdAt: string;
+  exercises: WorkoutExercise[];
+};
+
+export type ExerciseInput = {
+  name: string;
+  sets?: number | null;
+  reps?: number | null;
+  weightKg?: number | null;
+  notes?: string;
+};
+
 export async function getToday(): Promise<string> {
   return invoke<string>("meta_today");
 }
@@ -47,4 +106,83 @@ export async function habitToggle(
 
 export async function habitDelete(habitId: number): Promise<void> {
   return invoke<void>("habit_delete", { habitId });
+}
+
+export async function foodsList(search?: string): Promise<Food[]> {
+  return invoke<Food[]>("foods_list", { search: search ?? null });
+}
+
+export async function foodCreate(
+  name: string,
+  calories: number,
+  proteinG: number,
+  carbsG: number,
+  fatG: number,
+): Promise<Food> {
+  return invoke<Food>("food_create", { name, calories, proteinG, carbsG, fatG });
+}
+
+export async function mealAddItem(
+  date: string,
+  mealLabel: string,
+  foodId: number,
+  servings: number,
+  note: string,
+): Promise<MealItem> {
+  return invoke<MealItem>("meal_add_item", {
+    date,
+    mealLabel,
+    foodId,
+    servings,
+    note,
+  });
+}
+
+export async function mealDeleteItem(mealItemId: number): Promise<void> {
+  return invoke<void>("meal_delete_item", { mealItemId });
+}
+
+export async function nutritionDay(date: string): Promise<DayNutrition> {
+  return invoke<DayNutrition>("nutrition_day", { date });
+}
+
+export async function macroTargetsGet(): Promise<MacroTargets> {
+  return invoke<MacroTargets>("macro_targets_get");
+}
+
+export async function macroTargetsSet(targets: MacroTargets): Promise<MacroTargets> {
+  return invoke<MacroTargets>("macro_targets_set", { targets });
+}
+
+export async function workoutsListDay(date: string): Promise<Workout[]> {
+  return invoke<Workout[]>("workouts_list_day", { date });
+}
+
+export async function workoutCreate(
+  date: string,
+  title: string,
+  durationMin: number | null,
+  notes: string,
+): Promise<Workout> {
+  return invoke<Workout>("workout_create", { date, title, durationMin, notes });
+}
+
+export async function workoutUpdate(
+  workoutId: number,
+  title: string,
+  durationMin: number | null,
+  notes: string,
+  exercises: ExerciseInput[],
+): Promise<Workout> {
+  return invoke<Workout>("workout_update", {
+    workoutId,
+    title,
+    durationMin,
+    notes,
+    exercises,
+  });
+}
+
+export async function workoutDelete(workoutId: number): Promise<void> {
+  return invoke<void>("workout_delete", { workoutId });
 }

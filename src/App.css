@@ -7,12 +7,13 @@
   --accent-soft: rgba(45, 106, 79, 0.12);
   --border: rgba(26, 26, 24, 0.1);
   --shadow: 0 12px 40px rgba(20, 30, 25, 0.08);
+  --bg-glow: rgba(120, 160, 140, 0.08);
   --radius: 14px;
   --font: "DM Sans", "Segoe UI", system-ui, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-appearance="light"]) {
     --bg: #141615;
     --bg-elevated: #1c1f1d;
     --text: #ecebe8;
@@ -21,6 +22,7 @@
     --accent-soft: rgba(82, 183, 136, 0.15);
     --border: rgba(236, 235, 232, 0.1);
     --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+    --bg-glow: rgba(120, 160, 140, 0.06);
   }
 }
 
@@ -36,7 +38,7 @@ body {
   line-height: 1.55;
   color: var(--text);
   background: radial-gradient(1200px 600px at 10% -10%, var(--accent-soft), transparent 55%),
-    radial-gradient(900px 500px at 100% 0%, rgba(120, 160, 140, 0.08), transparent 50%), var(--bg);
+    radial-gradient(900px 500px at 100% 0%, var(--bg-glow), transparent 50%), var(--bg);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -1312,6 +1314,148 @@ button:focus:not(:focus-visible) {
   flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 0.5rem;
+}
+
+.theme-widget .theme-row {
+  margin-bottom: 0.85rem;
+}
+
+.theme-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
+
+.theme-seg button {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.35rem 0.65rem;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elevated));
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.theme-seg button.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.theme-accents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.35rem;
+}
+
+.theme-swatch {
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.theme-swatch.is-selected {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--bg-elevated);
+}
+
+.theme-swatch--forest {
+  background: #2d6a4f;
+}
+.theme-swatch--ocean {
+  background: #1565c0;
+}
+.theme-swatch--plum {
+  background: #6d4c7d;
+}
+.theme-swatch--amber {
+  background: #b45309;
+}
+.theme-swatch--slate {
+  background: #475569;
+}
+
+.nutrition-section {
+  margin-bottom: 1.25rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.nutrition-section__title {
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.nutrition-section__hint {
+  margin: 0 0 0.65rem;
+}
+
+.barcode-form {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.barcode-form input {
+  flex: 1;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.55rem;
+  font: inherit;
+}
+
+.barcode-result {
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 35%, var(--bg-elevated));
+  border: 1px solid var(--border);
+}
+
+.barcode-grams {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.65rem 0;
+}
+
+.barcode-grams input {
+  width: 5rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  padding: 0.35rem 0.45rem;
+}
+
+.quick-macro-form {
+  display: grid;
+  grid-template-columns: 1fr repeat(4, minmax(0, 4.5rem)) auto;
+  gap: 0.4rem;
+  align-items: end;
+}
+
+.quick-macro-form input {
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  padding: 0.4rem 0.45rem;
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 700px) {
+  .quick-macro-form {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.quick-log-block {
+  margin-bottom: 1rem;
 }
 
 .app-footer {

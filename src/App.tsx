@@ -19,6 +19,7 @@ import { GlobalSearch } from "./components/GlobalSearch";
 import { HabitChecklist } from "./components/HabitChecklist";
 import { MainWorkspace } from "./components/MainWorkspace";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { ThemePanel } from "./components/ThemePanel";
 import { TdeeCalculator } from "./components/TdeeCalculator";
 import { WelcomeModal, dismissWelcomePersist, shouldShowWelcome } from "./components/WelcomeModal";
 import { useToast } from "./toast";
@@ -354,6 +355,7 @@ function App() {
             workoutFocusPulse={workoutFocusPulse}
             templatesRefreshKey={templatesRefreshKey}
             onWorkoutTemplateApplied={onWorkoutTemplateApplied}
+            onNutritionNotify={(msg, tone) => showToast(msg, tone ?? "info")}
           />
         </section>
 
@@ -394,6 +396,7 @@ function App() {
               }
             }}
           />
+          <ThemePanel onError={(msg) => showToast(msg, "error")} />
           <SettingsPanel
             onDataRestored={refreshAfterDataChange}
             onNotify={(msg, tone) => showToast(msg, tone)}

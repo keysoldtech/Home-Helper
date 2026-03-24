@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   foodCreate,
+  foodLookupBarcode,
   foodsList,
   mealAddItem,
   mealDeleteItem,
   macroTargetsGet,
   macroTargetsSet,
   nutritionDay,
+  quickMacroAdd,
+  quickMacroDelete,
   type DayNutrition,
   type Food,
   type MacroTargets,
 } from "../api";
+import type { ToastTone } from "../toast";
 
 const MEALS = ["Breakfast", "Lunch", "Dinner", "Snack", "Other"];
 
@@ -24,9 +28,10 @@ type Props = {
   /** When this increments, focus food search and optionally pre-select a food by name. */
   focusPulse?: number;
   pendingFoodName?: string;
+  onNotify?: (message: string, tone?: ToastTone) => void;
 };
 
-export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "" }: Props) {
+export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "", onNotify }: Props) {
   const [data, setData] = useState<DayNutrition | null>(null);
   const [targetsEdit, setTargetsEdit] = useState<MacroTargets | null>(null);
   const [showTargets, setShowTargets] = useState(false);
@@ -38,6 +43,15 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "" }: P
   const [mealNote, setMealNote] = useState("");
   const [newFood, setNewFood] = useState({ name: "", calories: "200", proteinG: "20", carbsG: "20", fatG: "8" });
   const [showNewFood, setShowNewFood] = useState(false);
+  const [barcode, setBarcode] = useState("");
+  const [barcodeBusy, setBarcodeBusy] = useState(false);
+  const [barcodeGrams, setBarcodeGrams] = useState("100");
+  const [barcodeHit, setBarcodeHit] = useState<Awaited<ReturnType<typeof foodLookupBarcode>> | null>(null);
+  const [quickLabel, setQuickLabel] = useState("");
+  const [quickCal, setQuickCal] = useState("");
+  const [quickP, setQuickP] = useState("");
+  const [quickC, setQuickC] = useState("");
+  const [quickF, setQuickF] = useState("");
 
   const refresh = useCallback(async () => {
     const d = await nutritionDay(date);
@@ -118,6 +132,81 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "" }: P
     await refresh();
   };
 
+  const onBarcodeLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = barcode.replace(/\D/g, "");
+    if (code.length < 8) {
+      onNotify?.("Enter at least 8 digits", "error");
+      return;
+    }
+    setBarcodeBusy(true);
+    setBarcodeHit(null);
+    try {
+      const r = await foodLookupBarcode(code);
+      setBarcodeHit(r);
+      if (!r.found) {
+        onNotify?.("No product found for this barcode (Open Food Facts)", "error");
+      } else {
+        onNotify?.(`Found: ${r.name}`, "success");
+      }
+    } catch (err) {
+      onNotify?.(String(err), "error");
+    } finally {
+      setBarcodeBusy(false);
+    }
+  };
+
+  const onAddBarcodeToDay = async () => {
+    if (!barcodeHit?.found) return;
+    const g = parseFloat(barcodeGrams);
+    if (!(g > 0)) {
+      onNotify?.("Enter a positive weight in grams", "error");
+      return;
+    }
+    const factor = g / 100;
+    const name = `${barcodeHit.name} (${g}g)`;
+    try {
+      const food = await foodCreate(
+        name,
+        barcodeHit.caloriesPer100g,
+        barcodeHit.proteinGPer100g,
+        barcodeHit.carbsGPer100g,
+        barcodeHit.fatGPer100g,
+      );
+      await mealAddItem(date, "Snack", food.id, factor, barcodeHit.source);
+      setBarcode("");
+      setBarcodeHit(null);
+      await refresh();
+      onNotify?.("Logged from barcode", "success");
+    } catch (err) {
+      onNotify?.(String(err), "error");
+    }
+  };
+
+  const onQuickMacro = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cal = parseFloat(quickCal);
+    const p = parseFloat(quickP);
+    const c = parseFloat(quickC);
+    const f = parseFloat(quickF);
+    if ([cal, p, c, f].some((x) => !Number.isFinite(x) || x < 0)) {
+      onNotify?.("Enter valid macro numbers", "error");
+      return;
+    }
+    try {
+      await quickMacroAdd(date, quickLabel.trim() || "Quick entry", cal, p, c, f);
+      setQuickLabel("");
+      setQuickCal("");
+      setQuickP("");
+      setQuickC("");
+      setQuickF("");
+      await refresh();
+      onNotify?.("Quick macros added", "success");
+    } catch (err) {
+      onNotify?.(String(err), "error");
+    }
+  };
+
   const onCreateFood = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = newFood.name.trim();
@@ -144,7 +233,7 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "" }: P
     );
   }
 
-  const { totals, targets, items } = data;
+  const { totals, targets, items, quickLogs } = data;
 
   return (
     <div className="panel nutrition-panel" id="nutrition-panel">
@@ -218,6 +307,102 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "" }: P
         <MacroBar label="Protein" current={totals.proteinG} target={targets.proteinG} unit="g" />
         <MacroBar label="Carbs" current={totals.carbsG} target={targets.carbsG} unit="g" />
         <MacroBar label="Fat" current={totals.fatG} target={targets.fatG} unit="g" />
+      </div>
+
+      <div className="nutrition-section">
+        <h3 className="nutrition-section__title">Barcode (Open Food Facts)</h3>
+        <p className="muted small nutrition-section__hint">
+          Looks up packaged foods online (no AI). Requires internet. Data from the community database — verify when in doubt.
+        </p>
+        <form className="barcode-form" onSubmit={onBarcodeLookup}>
+          <input
+            type="text"
+            inputMode="numeric"
+            placeholder="Barcode (EAN/UPC)"
+            value={barcode}
+            onChange={(e) => setBarcode(e.target.value.replace(/[^\d]/g, ""))}
+            maxLength={14}
+            aria-label="Product barcode"
+          />
+          <button type="submit" className="btn-primary btn-small" disabled={barcodeBusy}>
+            {barcodeBusy ? "…" : "Look up"}
+          </button>
+        </form>
+        {barcodeHit?.found && (
+          <div className="barcode-result">
+            <p className="small">
+              <strong>{barcodeHit.name}</strong>
+            </p>
+            <p className="muted small">
+              Per 100g: {round1(barcodeHit.caloriesPer100g)} kcal · P {round1(barcodeHit.proteinGPer100g)} · C{" "}
+              {round1(barcodeHit.carbsGPer100g)} · F {round1(barcodeHit.fatGPer100g)}
+            </p>
+            <label className="barcode-grams">
+              <span className="small muted">Portion (g)</span>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={barcodeGrams}
+                onChange={(e) => setBarcodeGrams(e.target.value)}
+              />
+            </label>
+            <button type="button" className="btn-primary btn-small" onClick={onAddBarcodeToDay}>
+              Log portion
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="nutrition-section">
+        <h3 className="nutrition-section__title">Quick macro entry</h3>
+        <p className="muted small nutrition-section__hint">Add totals for this day without creating a food item (e.g. restaurant meal).</p>
+        <form className="quick-macro-form" onSubmit={onQuickMacro}>
+          <input
+            type="text"
+            placeholder="Label (optional)"
+            value={quickLabel}
+            onChange={(e) => setQuickLabel(e.target.value)}
+          />
+          <input
+            type="number"
+            placeholder="kcal"
+            min={0}
+            value={quickCal}
+            onChange={(e) => setQuickCal(e.target.value)}
+            required
+          />
+          <input
+            type="number"
+            placeholder="P"
+            min={0}
+            step={0.1}
+            value={quickP}
+            onChange={(e) => setQuickP(e.target.value)}
+            required
+          />
+          <input
+            type="number"
+            placeholder="C"
+            min={0}
+            step={0.1}
+            value={quickC}
+            onChange={(e) => setQuickC(e.target.value)}
+            required
+          />
+          <input
+            type="number"
+            placeholder="F"
+            min={0}
+            step={0.1}
+            value={quickF}
+            onChange={(e) => setQuickF(e.target.value)}
+            required
+          />
+          <button type="submit" className="btn-primary btn-small">
+            Add
+          </button>
+        </form>
       </div>
 
       <form className="meal-add-form" onSubmit={onAddMeal}>
@@ -343,6 +528,37 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "" }: P
         </form>
       )}
 
+      {quickLogs.length > 0 && (
+        <div className="quick-log-block">
+          <h3 className="nutrition-section__title">Quick entries</h3>
+          <ul className="meal-log-list">
+            {quickLogs.map((row) => (
+              <li key={row.id} className="meal-log-row">
+                <div>
+                  <strong>{row.label || "Quick entry"}</strong>
+                  <div className="small muted">
+                    {round1(row.calories)} kcal · P {round1(row.proteinG)} · C {round1(row.carbsG)} · F{" "}
+                    {round1(row.fatG)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  aria-label="Remove quick entry"
+                  onClick={async () => {
+                    await quickMacroDelete(row.id);
+                    await refresh();
+                  }}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <h3 className="nutrition-section__title">Meals</h3>
       <ul className="meal-log-list">
         {items.length === 0 ? (
           <li className="muted small">No meals logged for this day.</li>

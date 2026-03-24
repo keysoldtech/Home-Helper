@@ -16,6 +16,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { mainWidgetOrderSet, type MainWidgetId } from "../api";
+import type { ToastTone } from "../toast";
 import { NutritionPanel } from "./NutritionPanel";
 import { WorkoutPanel } from "./WorkoutPanel";
 import { WorkoutTemplatesPanel } from "./WorkoutTemplatesPanel";
@@ -35,6 +36,7 @@ type Props = {
   workoutFocusPulse: number;
   templatesRefreshKey: number;
   onWorkoutTemplateApplied: () => void;
+  onNutritionNotify?: (message: string, tone?: ToastTone) => void;
 };
 
 function SortableSection({
@@ -86,6 +88,7 @@ export function MainWorkspace({
   workoutFocusPulse,
   templatesRefreshKey,
   onWorkoutTemplateApplied,
+  onNutritionNotify,
 }: Props) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -143,6 +146,7 @@ export function MainWorkspace({
                   date={selectedDate}
                   focusPulse={nutritionFocusPulse}
                   pendingFoodName={pendingFoodName}
+                  onNotify={onNutritionNotify}
                 />
               )}
               {wid === "training" && (

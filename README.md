@@ -1,6 +1,6 @@
 # Wellness Journal
 
-Local-first desktop journal focused on healthy routines: daily notes, **nutrition logging** (foods, meals, macro totals vs targets), **workout logging** with exercises, **workout templates** (save programs, apply to any day), draggable habit checklists, a **reorderable main column** (persisted), **global search** (journal, foods, workouts, exercises, templates), **JSON export/import** and **raw SQLite backup/restore**, plus a calendar and TDEE calculator. Built with **Tauri 2**, **React**, **TypeScript**, and **SQLite** (bundled via `rusqlite`).
+Local-first desktop journal focused on healthy routines: daily notes, **nutrition logging** (foods, meals, macro totals vs targets), **barcode lookup** via [Open Food Facts](https://world.openfoodfacts.org/) (community data, not AI — needs internet), **quick macro entries** for ad-hoc totals, **workout logging** with exercises, **workout templates**, draggable habit checklists, a **reorderable main column** (persisted), **appearance** (light / dark / system + accent presets in SQLite), **global search**, **JSON export/import** (v2 includes quick macro logs) and **raw SQLite backup/restore**, plus a calendar and TDEE calculator. Built with **Tauri 2**, **React**, **TypeScript**, and **SQLite** (bundled via `rusqlite`).
 
 ## Development
 
@@ -25,6 +25,9 @@ Data is stored in the app data directory as `wellness.db` (see Tauri `app_data_d
 - First-launch **welcome** dialog (dismiss is remembered in `localStorage`).
 - **⌘/Ctrl+K** focuses global search; toasts for success/error on backup and many operations.
 - **Skip link** and focus-visible styles for keyboard users.
+- **Theme**: Appearance and accent are stored in the database; CSS variables update at runtime.
+
+GitHub issue templates under `.github/ISSUE_TEMPLATE/` track follow-ups (high-contrast theme, custom accent picker, barcode camera).
 
 ## Roadmap
 

@@ -38,10 +38,36 @@ export type MacroTargets = {
   fatG: number;
 };
 
+export type QuickMacroLog = {
+  id: number;
+  label: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+};
+
 export type DayNutrition = {
   totals: MacroTargets;
   targets: MacroTargets;
   items: MealItem[];
+  quickLogs: QuickMacroLog[];
+};
+
+export type UiTheme = {
+  appearance: "system" | "light" | "dark";
+  accentId: "forest" | "ocean" | "plum" | "amber" | "slate";
+};
+
+export type BarcodeLookup = {
+  found: boolean;
+  code: string;
+  name: string;
+  caloriesPer100g: number;
+  proteinGPer100g: number;
+  carbsGPer100g: number;
+  fatGPer100g: number;
+  source: string;
 };
 
 export type WorkoutExercise = {
@@ -270,4 +296,38 @@ export async function writeTextFile(path: string, contents: string): Promise<voi
 
 export async function readTextFile(path: string): Promise<string> {
   return invoke<string>("read_text_file", { path });
+}
+
+export async function uiThemeGet(): Promise<UiTheme> {
+  return invoke<UiTheme>("ui_theme_get");
+}
+
+export async function uiThemeSet(theme: UiTheme): Promise<UiTheme> {
+  return invoke<UiTheme>("ui_theme_set", { theme });
+}
+
+export async function foodLookupBarcode(barcode: string): Promise<BarcodeLookup> {
+  return invoke<BarcodeLookup>("food_lookup_barcode", { barcode });
+}
+
+export async function quickMacroAdd(
+  date: string,
+  label: string,
+  calories: number,
+  proteinG: number,
+  carbsG: number,
+  fatG: number,
+): Promise<QuickMacroLog> {
+  return invoke<QuickMacroLog>("quick_macro_add", {
+    date,
+    label,
+    calories,
+    proteinG,
+    carbsG,
+    fatG,
+  });
+}
+
+export async function quickMacroDelete(id: number): Promise<void> {
+  return invoke<void>("quick_macro_delete", { id });
 }

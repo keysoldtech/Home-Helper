@@ -109,6 +109,19 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         );
 
         CREATE INDEX IF NOT EXISTS idx_workout_template_exercises_tpl ON workout_template_exercises(template_id);
+
+        CREATE TABLE IF NOT EXISTS quick_macro_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            calories REAL NOT NULL,
+            protein_g REAL NOT NULL,
+            carbs_g REAL NOT NULL,
+            fat_g REAL NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_quick_macro_logs_date ON quick_macro_logs(date);
         "#,
     )?;
     conn.execute(
@@ -118,6 +131,10 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?1, ?2)",
         params![KEY_MAIN_WIDGET_ORDER, default_main_widget_order_json()],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?1, ?2)",
+        params![KEY_UI_THEME, default_ui_theme_json()],
     )?;
     let food_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM foods", [], |r| r.get(0))
@@ -198,10 +215,44 @@ struct MacroTargetsDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct QuickMacroLogDto {
+    id: i64,
+    label: String,
+    calories: f64,
+    protein_g: f64,
+    carbs_g: f64,
+    fat_g: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct DayNutritionDto {
     totals: MacroTargetsDto,
     targets: MacroTargetsDto,
     items: Vec<MealItemDto>,
+    quick_logs: Vec<QuickMacroLogDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UiThemeDto {
+    /// "system" | "light" | "dark"
+    appearance: String,
+    /// forest | ocean | plum | amber | slate
+    accent_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BarcodeLookupDto {
+    found: bool,
+    code: String,
+    name: String,
+    calories_per_100g: f64,
+    protein_g_per_100g: f64,
+    carbs_g_per_100g: f64,
+    fat_g_per_100g: f64,
+    source: String,
 }
 
 #[derive(Serialize)]
@@ -230,6 +281,11 @@ struct WorkoutDto {
 
 const KEY_MACRO_TARGETS: &str = "macro_targets";
 const KEY_MAIN_WIDGET_ORDER: &str = "main_widget_order";
+const KEY_UI_THEME: &str = "ui_theme";
+
+fn default_ui_theme_json() -> String {
+    r#"{"appearance":"system","accentId":"forest"}"#.to_string()
+}
 
 fn default_macro_targets_json() -> String {
     r#"{"calories":2000,"protein_g":150,"carbs_g":200,"fat_g":65}"#.to_string()
@@ -559,7 +615,7 @@ fn nutrition_day(state: State<'_, DbState>, date: String) -> Result<DayNutrition
     validate_date(&date)?;
     let conn = state.0.lock().map_err(|e| e.to_string())?;
     let targets = macro_targets_from_conn(&conn)?;
-    let totals_row = conn
+    let meal_totals = conn
         .query_row(
             r#"
             SELECT
@@ -582,11 +638,33 @@ fn nutrition_day(state: State<'_, DbState>, date: String) -> Result<DayNutrition
             },
         )
         .map_err(|e| e.to_string())?;
+    let quick_totals = conn
+        .query_row(
+            r#"
+            SELECT
+              COALESCE(SUM(calories), 0),
+              COALESCE(SUM(protein_g), 0),
+              COALESCE(SUM(carbs_g), 0),
+              COALESCE(SUM(fat_g), 0)
+            FROM quick_macro_logs
+            WHERE date = ?1
+            "#,
+            params![date],
+            |r| {
+                Ok((
+                    r.get::<_, f64>(0)?,
+                    r.get::<_, f64>(1)?,
+                    r.get::<_, f64>(2)?,
+                    r.get::<_, f64>(3)?,
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())?;
     let totals = MacroTargetsDto {
-        calories: totals_row.0,
-        protein_g: totals_row.1,
-        carbs_g: totals_row.2,
-        fat_g: totals_row.3,
+        calories: meal_totals.0 + quick_totals.0,
+        protein_g: meal_totals.1 + quick_totals.1,
+        carbs_g: meal_totals.2 + quick_totals.2,
+        fat_g: meal_totals.3 + quick_totals.3,
     };
     let mut stmt = conn
         .prepare(
@@ -616,10 +694,32 @@ fn nutrition_day(state: State<'_, DbState>, date: String) -> Result<DayNutrition
     for row in rows {
         items.push(row.map_err(|e| e.to_string())?);
     }
+    let mut qstmt = conn
+        .prepare(
+            "SELECT id, label, calories, protein_g, carbs_g, fat_g FROM quick_macro_logs WHERE date = ?1 ORDER BY id ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let qrows = qstmt
+        .query_map(params![date], |r| {
+            Ok(QuickMacroLogDto {
+                id: r.get(0)?,
+                label: r.get(1)?,
+                calories: r.get(2)?,
+                protein_g: r.get(3)?,
+                carbs_g: r.get(4)?,
+                fat_g: r.get(5)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let mut quick_logs = Vec::new();
+    for row in qrows {
+        quick_logs.push(row.map_err(|e| e.to_string())?);
+    }
     Ok(DayNutritionDto {
         totals,
         targets,
         items,
+        quick_logs,
     })
 }
 
@@ -658,6 +758,153 @@ fn macro_targets_set(state: State<'_, DbState>, targets: MacroTargetsJson) -> Re
     )
     .map_err(|e| e.to_string())?;
     Ok(dto)
+}
+
+fn normalize_theme(t: &UiThemeDto) -> UiThemeDto {
+    let appearance = match t.appearance.as_str() {
+        "light" | "dark" | "system" => t.appearance.clone(),
+        _ => "system".to_string(),
+    };
+    let accent_id = match t.accent_id.as_str() {
+        "forest" | "ocean" | "plum" | "amber" | "slate" => t.accent_id.clone(),
+        _ => "forest".to_string(),
+    };
+    UiThemeDto { appearance, accent_id }
+}
+
+#[tauri::command]
+fn ui_theme_get(state: State<'_, DbState>) -> Result<UiThemeDto, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![KEY_UI_THEME],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let parsed: UiThemeDto = match raw {
+        Some(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
+            serde_json::from_str(&default_ui_theme_json()).expect("default theme")
+        }),
+        None => serde_json::from_str(&default_ui_theme_json()).expect("default theme"),
+    };
+    Ok(normalize_theme(&parsed))
+}
+
+#[tauri::command]
+fn ui_theme_set(state: State<'_, DbState>, theme: UiThemeDto) -> Result<UiThemeDto, String> {
+    let normalized = normalize_theme(&theme);
+    let json = serde_json::to_string(&normalized).map_err(|e| e.to_string())?;
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![KEY_UI_THEME, json],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(normalized)
+}
+
+#[tauri::command]
+fn food_lookup_barcode(barcode: String) -> Result<BarcodeLookupDto, String> {
+    let code: String = barcode.chars().filter(|c| c.is_ascii_digit()).collect();
+    if code.len() < 8 || code.len() > 14 {
+        return Err("Enter a valid barcode (8–14 digits)".to_string());
+    }
+    let url = format!(
+        "https://world.openfoodfacts.org/api/v2/product/{}.json?fields=product_name,product_name_en,brands,nutriments",
+        code
+    );
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("WellnessJournal/1.0 (desktop; OpenFoodFacts lookup)")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client.get(&url).send().map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Lookup failed (HTTP {})", resp.status()));
+    }
+    let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
+    let status = v.get("status").and_then(|x| x.as_i64()).unwrap_or(0);
+    if status != 1 {
+        return Ok(BarcodeLookupDto {
+            found: false,
+            code,
+            name: String::new(),
+            calories_per_100g: 0.0,
+            protein_g_per_100g: 0.0,
+            carbs_g_per_100g: 0.0,
+            fat_g_per_100g: 0.0,
+            source: "Open Food Facts".to_string(),
+        });
+    }
+    let product = v.get("product").cloned().unwrap_or(serde_json::Value::Null);
+    let name = product
+        .get("product_name")
+        .and_then(|x| x.as_str())
+        .or_else(|| product.get("product_name_en").and_then(|x| x.as_str()))
+        .unwrap_or("Unknown product")
+        .trim()
+        .to_string();
+    let nut = product.get("nutriments").cloned().unwrap_or(serde_json::Value::Null);
+    let kcal = nut
+        .get("energy-kcal_100g")
+        .or_else(|| nut.get("energy_kcal_100g"))
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.0);
+    let p = nut.get("proteins_100g").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let c = nut.get("carbohydrates_100g").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let f = nut.get("fat_100g").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    Ok(BarcodeLookupDto {
+        found: true,
+        code,
+        name,
+        calories_per_100g: kcal,
+        protein_g_per_100g: p,
+        carbs_g_per_100g: c,
+        fat_g_per_100g: f,
+        source: "Open Food Facts".to_string(),
+    })
+}
+
+#[tauri::command]
+fn quick_macro_add(
+    state: State<'_, DbState>,
+    date: String,
+    label: String,
+    calories: f64,
+    protein_g: f64,
+    carbs_g: f64,
+    fat_g: f64,
+) -> Result<QuickMacroLogDto, String> {
+    validate_date(&date)?;
+    if calories < 0.0 || protein_g < 0.0 || carbs_g < 0.0 || fat_g < 0.0 {
+        return Err("Macros cannot be negative".to_string());
+    }
+    let created = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string();
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO quick_macro_logs (date, label, calories, protein_g, carbs_g, fat_g, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![date, label.trim(), calories, protein_g, carbs_g, fat_g, created],
+    )
+    .map_err(|e| e.to_string())?;
+    let id = conn.last_insert_rowid();
+    Ok(QuickMacroLogDto {
+        id,
+        label: label.trim().to_string(),
+        calories,
+        protein_g,
+        carbs_g,
+        fat_g,
+    })
+}
+
+#[tauri::command]
+fn quick_macro_delete(state: State<'_, DbState>, id: i64) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM quick_macro_logs WHERE id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn workout_row(
@@ -1285,6 +1532,7 @@ struct ExportPayload {
     app_settings: Vec<(String, String)>,
     workout_templates: Vec<(i64, String, String, i64, String)>,
     workout_template_exercises: Vec<(i64, i64, i64, String, Option<i64>, Option<i64>, Option<f64>, String)>,
+    quick_macro_logs: Vec<(i64, String, String, f64, f64, f64, f64, String)>,
 }
 
 #[tauri::command]
@@ -1364,9 +1612,16 @@ fn export_json(state: State<'_, DbState>) -> Result<String, String> {
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
+    let quick_macro_logs: Vec<(i64, String, String, f64, f64, f64, f64, String)> = conn
+        .prepare("SELECT id, date, label, calories, protein_g, carbs_g, fat_g, created_at FROM quick_macro_logs")
+        .map_err(|e| e.to_string())?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
 
     let payload = ExportPayload {
-        version: 1,
+        version: 2,
         exported_at: chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string(),
         journal_entries,
         habits,
@@ -1378,6 +1633,7 @@ fn export_json(state: State<'_, DbState>) -> Result<String, String> {
         app_settings,
         workout_templates,
         workout_template_exercises,
+        quick_macro_logs,
     };
     serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
 }
@@ -1397,6 +1653,8 @@ struct ImportPayload {
     app_settings: Vec<(String, String)>,
     workout_templates: Vec<(i64, String, String, i64, String)>,
     workout_template_exercises: Vec<(i64, i64, i64, String, Option<i64>, Option<i64>, Option<f64>, String)>,
+    #[serde(default)]
+    quick_macro_logs: Vec<(i64, String, String, f64, f64, f64, f64, String)>,
 }
 
 fn sync_autoincrement(conn: &Connection) -> Result<(), String> {
@@ -1408,6 +1666,7 @@ fn sync_autoincrement(conn: &Connection) -> Result<(), String> {
         "workout_exercises",
         "workout_templates",
         "workout_template_exercises",
+        "quick_macro_logs",
     ];
     for table in TABLES {
         let max: i64 = conn
@@ -1430,7 +1689,7 @@ fn sync_autoincrement(conn: &Connection) -> Result<(), String> {
 #[tauri::command]
 fn import_json(state: State<'_, DbState>, json: String) -> Result<(), String> {
     let p: ImportPayload = serde_json::from_str(&json).map_err(|e| format!("Invalid backup JSON: {}", e))?;
-    if p.version != 1 {
+    if p.version != 1 && p.version != 2 {
         return Err(format!("Unsupported export version {}", p.version));
     }
     let mut conn = state.0.lock().map_err(|e| e.to_string())?;
@@ -1446,6 +1705,7 @@ fn import_json(state: State<'_, DbState>, json: String) -> Result<(), String> {
         DELETE FROM habit_completions;
         DELETE FROM habits;
         DELETE FROM journal_entries;
+        DELETE FROM quick_macro_logs;
         DELETE FROM app_settings;
         "#,
     )
@@ -1522,6 +1782,18 @@ fn import_json(state: State<'_, DbState>, json: String) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     }
+    for (id, date, label, cal, prot, carb, fat, created_at) in p.quick_macro_logs {
+        tx.execute(
+            "INSERT INTO quick_macro_logs (id, date, label, calories, protein_g, carbs_g, fat_g, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![id, date, label, cal, prot, carb, fat, created_at],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.execute(
+        "INSERT INTO sqlite_sequence (name, seq) SELECT 'quick_macro_logs', COALESCE(MAX(id),0) FROM quick_macro_logs",
+        [],
+    )
+    .ok();
     tx.commit().map_err(|e| e.to_string())?;
     sync_autoincrement(&conn)?;
     Ok(())
@@ -1628,6 +1900,11 @@ pub fn run() {
             restore_sqlite,
             write_text_file,
             read_text_file,
+            ui_theme_get,
+            ui_theme_set,
+            food_lookup_barcode,
+            quick_macro_add,
+            quick_macro_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

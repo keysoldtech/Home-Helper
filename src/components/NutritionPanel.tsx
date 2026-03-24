@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import {
   foodCreate,
   foodLookupBarcode,
@@ -15,6 +15,9 @@ import {
   type MacroTargets,
 } from "../api";
 import type { ToastTone } from "../toast";
+const BarcodeScanner = lazy(() =>
+  import("./BarcodeScanner").then((m) => ({ default: m.BarcodeScanner })),
+);
 
 const MEALS = ["Breakfast", "Lunch", "Dinner", "Snack", "Other"];
 
@@ -132,28 +135,36 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "", onN
     await refresh();
   };
 
+  const runBarcodeLookup = useCallback(
+    async (rawCode: string) => {
+      const code = rawCode.replace(/\D/g, "");
+      if (code.length < 8) {
+        onNotify?.("Need at least 8 digits (try again or type the code)", "error");
+        return;
+      }
+      setBarcode(code);
+      setBarcodeBusy(true);
+      setBarcodeHit(null);
+      try {
+        const r = await foodLookupBarcode(code);
+        setBarcodeHit(r);
+        if (!r.found) {
+          onNotify?.("No product found for this barcode (Open Food Facts)", "error");
+        } else {
+          onNotify?.(`Found: ${r.name}`, "success");
+        }
+      } catch (err) {
+        onNotify?.(String(err), "error");
+      } finally {
+        setBarcodeBusy(false);
+      }
+    },
+    [onNotify],
+  );
+
   const onBarcodeLookup = async (e: React.FormEvent) => {
     e.preventDefault();
-    const code = barcode.replace(/\D/g, "");
-    if (code.length < 8) {
-      onNotify?.("Enter at least 8 digits", "error");
-      return;
-    }
-    setBarcodeBusy(true);
-    setBarcodeHit(null);
-    try {
-      const r = await foodLookupBarcode(code);
-      setBarcodeHit(r);
-      if (!r.found) {
-        onNotify?.("No product found for this barcode (Open Food Facts)", "error");
-      } else {
-        onNotify?.(`Found: ${r.name}`, "success");
-      }
-    } catch (err) {
-      onNotify?.(String(err), "error");
-    } finally {
-      setBarcodeBusy(false);
-    }
+    await runBarcodeLookup(barcode);
   };
 
   const onAddBarcodeToDay = async () => {
@@ -328,6 +339,16 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "", onN
             {barcodeBusy ? "…" : "Look up"}
           </button>
         </form>
+        <div className="barcode-scanner-row">
+          <Suspense fallback={<span className="muted small">Loading scanner…</span>}>
+            <BarcodeScanner
+              onDetected={(code) => {
+                void runBarcodeLookup(code);
+              }}
+              onError={(msg) => onNotify?.(msg, "error")}
+            />
+          </Suspense>
+        </div>
         {barcodeHit?.found && (
           <div className="barcode-result">
             <p className="small">

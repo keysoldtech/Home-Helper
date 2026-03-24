@@ -1,6 +1,6 @@
 # Wellness Journal
 
-Local-first desktop journal focused on healthy routines: daily notes, **nutrition logging** (foods, meals, macro totals vs targets), **barcode lookup** via [Open Food Facts](https://world.openfoodfacts.org/) (community data, not AI — needs internet), **quick macro entries** for ad-hoc totals, **workout logging** with exercises, **workout templates**, draggable habit checklists, a **reorderable main column** (persisted), **appearance** (light / dark / system + accent presets in SQLite), **global search**, **JSON export/import** (v2 includes quick macro logs) and **raw SQLite backup/restore**, plus a calendar and TDEE calculator. Built with **Tauri 2**, **React**, **TypeScript**, and **SQLite** (bundled via `rusqlite`).
+Local-first desktop journal focused on healthy routines: daily notes, **nutrition logging** (foods, meals, macro totals vs targets), **barcode lookup** (typed code or **webcam scan**) via [Open Food Facts](https://world.openfoodfacts.org/) (community data, not AI — needs internet), **quick macro entries** for ad-hoc totals, **workout logging** with exercises, **workout templates**, draggable habit checklists, a **reorderable main column** (persisted), **appearance** (light / dark / system + accent presets in SQLite), **global search**, **JSON export/import** (v2 includes quick macro logs) and **raw SQLite backup/restore**, plus a calendar and TDEE calculator. Built with **Tauri 2**, **React**, **TypeScript**, and **SQLite** (bundled via `rusqlite`).
 
 ## Development
 
@@ -27,7 +27,7 @@ Data is stored in the app data directory as `wellness.db` (see Tauri `app_data_d
 - **Skip link** and focus-visible styles for keyboard users.
 - **Theme**: Appearance and accent are stored in the database; CSS variables update at runtime.
 
-GitHub issue templates under `.github/ISSUE_TEMPLATE/` track follow-ups (high-contrast theme, custom accent picker, barcode camera).
+GitHub issue templates under `.github/ISSUE_TEMPLATE/` track follow-ups (high-contrast theme, custom accent picker, hardware barcode input).
 
 ## Roadmap
 

@@ -1398,6 +1398,31 @@ button:focus:not(:focus-visible) {
   margin: 0 0 0.65rem;
 }
 
+.barcode-scanner-row {
+  margin-bottom: 0.65rem;
+}
+
+.barcode-scanner__panel {
+  margin-top: 0.5rem;
+}
+
+.barcode-scanner__video {
+  width: 100%;
+  max-width: 320px;
+  max-height: 220px;
+  border-radius: 10px;
+  background: #000;
+  object-fit: cover;
+}
+
+.barcode-scanner__actions {
+  margin-top: 0.4rem;
+}
+
+.barcode-scanner__hint {
+  margin: 0.35rem 0 0;
+}
+
 .barcode-form {
   display: flex;
   gap: 0.5rem;

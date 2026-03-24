@@ -6,6 +6,8 @@ type Props = {
   /** Called with digits-only barcode (8–14 chars) when decode succeeds. */
   onDetected: (code: string) => void;
   onError?: (message: string) => void;
+  /** Fires when the camera panel opens or closes (for disabling global keyboard wedge). */
+  onOpenChange?: (open: boolean) => void;
 };
 
 function useLatest<T>(value: T) {
@@ -20,7 +22,7 @@ function normalizeBarcode(text: string): string | null {
   return null;
 }
 
-export function BarcodeScanner({ onDetected, onError }: Props) {
+export function BarcodeScanner({ onDetected, onError, onOpenChange }: Props) {
   const [open, setOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
@@ -95,6 +97,10 @@ export function BarcodeScanner({ onDetected, onError }: Props) {
       BrowserMultiFormatReader.releaseAllStreams();
     };
   }, [open]);
+
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
 
   return (
     <div className="barcode-scanner">

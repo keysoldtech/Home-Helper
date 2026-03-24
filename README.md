@@ -26,6 +26,8 @@ Data is stored in the app data directory as `wellness.db` (see Tauri `app_data_d
 - **⌘/Ctrl+K** focuses global search; toasts for success/error on backup and many operations.
 - **Skip link** and focus-visible styles for keyboard users.
 - **Theme**: Appearance and accent are stored in the database; CSS variables update at runtime.
+- **Barcode**: Optional **USB keyboard wedge** mode (rapid digits + Enter) in the Nutrition panel; preference is stored in `localStorage`. Disabled while the webcam scanner is open to avoid duplicate lookups.
+- **CSP**: Tauri `app.security.csp` is enabled (camera `mediastream:`, dev HMR WebSocket, Open Food Facts HTTPS for any future frontend fetches).
 
 GitHub issue templates under `.github/ISSUE_TEMPLATE/` track follow-ups (high-contrast theme, custom accent picker, hardware barcode input).
 

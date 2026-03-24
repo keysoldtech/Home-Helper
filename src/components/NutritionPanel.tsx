@@ -15,6 +15,7 @@ import {
   type MacroTargets,
 } from "../api";
 import type { ToastTone } from "../toast";
+import { useBarcodeWedgePreference, useKeyboardWedgeBarcode } from "../useKeyboardWedgeBarcode";
 const BarcodeScanner = lazy(() =>
   import("./BarcodeScanner").then((m) => ({ default: m.BarcodeScanner })),
 );
@@ -55,6 +56,8 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "", onN
   const [quickP, setQuickP] = useState("");
   const [quickC, setQuickC] = useState("");
   const [quickF, setQuickF] = useState("");
+  const { wedgeEnabled, setWedge } = useBarcodeWedgePreference();
+  const [barcodeCameraOpen, setBarcodeCameraOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     const d = await nutritionDay(date);
@@ -161,6 +164,8 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "", onN
     },
     [onNotify],
   );
+
+  useKeyboardWedgeBarcode(runBarcodeLookup, wedgeEnabled && !barcodeCameraOpen);
 
   const onBarcodeLookup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -325,6 +330,14 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "", onN
         <p className="muted small nutrition-section__hint">
           Looks up packaged foods online (no AI). Requires internet. Data from the community database — verify when in doubt.
         </p>
+        <label className="barcode-wedge-toggle">
+          <input
+            type="checkbox"
+            checked={wedgeEnabled}
+            onChange={(e) => setWedge(e.target.checked)}
+          />
+          <span className="small">Listen for USB keyboard scanner (rapid digits + Enter)</span>
+        </label>
         <form className="barcode-form" onSubmit={onBarcodeLookup}>
           <input
             type="text"
@@ -346,6 +359,7 @@ export function NutritionPanel({ date, focusPulse = 0, pendingFoodName = "", onN
                 void runBarcodeLookup(code);
               }}
               onError={(msg) => onNotify?.(msg, "error")}
+              onOpenChange={setBarcodeCameraOpen}
             />
           </Suspense>
         </div>

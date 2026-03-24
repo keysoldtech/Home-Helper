@@ -13,6 +13,10 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
+    "baseUrl": ".",
+    "paths": {
+      "@wellness/api-backend": ["./src/api-tauri.ts"]
+    },
 
     /* Linting */
     "strict": true,

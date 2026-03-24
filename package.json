@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:pwa": "cross-env VITE_PWA=1 vite",
     "build": "tsc && vite build",
+    "build:pwa": "cross-env VITE_PWA=1 tsc && cross-env VITE_PWA=1 vite build",
     "preview": "vite preview",
+    "preview:pwa": "cross-env VITE_PWA=1 vite preview",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -19,14 +22,18 @@
     "@tauri-apps/plugin-opener": "^2",
     "@zxing/browser": "^0.1.5",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "sql.js": "^1.14.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
+    "@types/sql.js": "^1.4.10",
     "@vitejs/plugin-react": "^4.6.0",
+    "cross-env": "^10.1.0",
     "typescript": "~5.8.3",
-    "vite": "^7.0.4"
+    "vite": "^7.0.4",
+    "vite-plugin-pwa": "^1.2.0"
   }
 }

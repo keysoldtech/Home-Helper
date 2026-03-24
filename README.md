@@ -19,6 +19,18 @@ npm run tauri build
 
 Data is stored in the app data directory as `wellness.db` (see Tauri `app_data_dir`).
 
+## Web / PWA (mobile-friendly)
+
+The same React UI can run in the browser as a **Progressive Web App** with **sql.js** (SQLite in WebAssembly) and persistence in **IndexedDB** (`wellness-journal-pwa` / `wellness.db` key). Barcode lookup still uses **fetch** to Open Food Facts when online; the service worker caches those responses when possible.
+
+```bash
+npm run dev:pwa      # Vite dev with VITE_PWA=1
+npm run build:pwa    # dist/ + manifest + service worker
+npm run preview:pwa  # serve the PWA build locally
+```
+
+Host the `dist/` folder over **HTTPS** (required for service workers on real devices). Install from the browser “Add to Home Screen” on supported phones. **Desktop Tauri** builds are unchanged (`npm run build` / `tauri build`); they do not bundle the WASM database.
+
 ## UX notes
 
 - Fonts ship with the app (**no Google Fonts at runtime** — works fully offline after install).
